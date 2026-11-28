@@ -46,6 +46,7 @@ import type {
 } from '../src/application/browser-worker-port.js'
 import { makeWorldRenderer } from '../src/application/world-renderer'
 import { quadTileForLookup } from '../src/domain/block-texture-map'
+import blockTextureManifest from '../src/assets/block-textures/manifest.json' with { type: 'json' }
 import { aoShade, POSITION_COMPONENTS, type GeometryQuad } from '../src/domain/chunk-geometry'
 import { WorkerCountSchema } from '../src/domain/worker-parallelism.js'
 import { LodInputErrorSchema, type LodInputError } from '../src/domain/level-of-detail.js'
@@ -853,7 +854,7 @@ describe('attachChunkStoreRenderer', () => {
             .map(({ tileIndex }) => tileIndex),
         )].sort((left, right) => left - right)
       expect(tilesForBlockAtX(2)).toStrictEqual([211])
-      expect(tilesForBlockAtX(4)).toStrictEqual([388])
+      expect(tilesForBlockAtX(4)).toStrictEqual([blockTextureManifest.variants.wheat_crop[7]])
       yield* attachment.detach
       yield* pool.shutdown
     }),

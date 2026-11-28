@@ -148,6 +148,13 @@
       "light": "#B08FD4",
       "accent": "#E2D6F6"
     },
+    "copper-block": {
+      "shade": "#713C2D",
+      "shadow": "#9C5138",
+      "base": "#C66D4A",
+      "light": "#DD8D63",
+      "accent": "#F1B082"
+    },
     "copper-ore": {
       "shade": "#30252A",
       "shadow": "#704739",
@@ -182,6 +189,7 @@
     "deepslate_copper_ore": {"palette": "deep-iron-ore", "pattern": "ore-vein", "alpha": "opaque"},
     "coal_block": {"palette": "coal-mass", "pattern": "strata", "alpha": "opaque"},
     "iron_block": {"palette": "polished-iron", "pattern": "machine-panel", "alpha": "opaque"},
+    "copper_block": {"palette": "copper-block", "pattern": "machine-panel", "alpha": "opaque"},
     "gold_block": {"palette": "gold-ore", "pattern": "gem", "alpha": "opaque"},
     "diamond_block": {"palette": "diamond-ore", "pattern": "gem", "alpha": "opaque"},
     "redstone_block": {"palette": "redstone-ore", "pattern": "gem", "alpha": "opaque"},

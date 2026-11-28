@@ -944,6 +944,21 @@ const renderGenericMachinery = (pixels: Uint8Array, item: string): boolean => {
 }
 
 const renderGenericDrops = (pixels: Uint8Array, item: string): boolean => {
+  if (item === 'map') {
+    drawRect(pixels, 3, 3, 10, 11, COLORS.wood)
+    drawRect(pixels, 4, 2, 8, 11, COLORS.cream)
+    drawRect(pixels, 5, 3, 6, 9, COLORS.white)
+    drawLine(pixels, 4, 13, 12, 13, COLORS.woodLight)
+    return true
+  }
+  if (item === 'slime_ball') {
+    drawRect(pixels, 5, 3, 6, 10, COLORS.green)
+    drawRect(pixels, 3, 5, 10, 6, COLORS.green)
+    drawRect(pixels, 5, 5, 6, 6, COLORS.lime)
+    drawLine(pixels, 5, 4, 9, 4, COLORS.white)
+    drawLine(pixels, 5, 11, 10, 11, COLORS.ink)
+    return true
+  }
   if (item === 'feather') {
     drawLine(pixels, 4, 13, 12, 3, COLORS.cream)
     drawLine(pixels, 5, 13, 13, 3, COLORS.ink)
