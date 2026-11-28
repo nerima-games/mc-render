@@ -11,7 +11,7 @@
     "capacity": 1024,
     "mipLevels": 11
   },
-  "tileCount": 422,
+  "tileCount": 425,
   "blockFaces": {
     "air": {
       "top": 0,
@@ -652,6 +652,11 @@
       "top": 379,
       "side": 380,
       "bottom": 381
+    },
+    "copper_block": {
+      "top": 382,
+      "side": 383,
+      "bottom": 384
     }
   },
   "blockAlphaModes": {
@@ -782,78 +787,79 @@
     "deepslate_copper_ore": "opaque",
     "bookshelf": "opaque",
     "sticky_piston": "opaque",
-    "redstone_wall_torch": "cutout"
+    "redstone_wall_torch": "cutout",
+    "copper_block": "opaque"
   },
   "variants": {
     "wheat_crop": [
       211,
-      382,
-      383,
-      384,
       385,
       386,
       387,
-      388
+      388,
+      389,
+      390,
+      391
     ],
     "potato_crop": [
       214,
-      389,
-      390,
-      391,
       392,
       393,
       394,
-      395
+      395,
+      396,
+      397,
+      398
     ],
     "nether_wart_crop": [
       217,
-      396,
-      397
+      399,
+      400
     ]
   },
   "animations": {
     "water": {
       "water": [
-        398,
-        399,
-        400,
-        401
+        401,
+        402,
+        403,
+        404
       ]
     },
     "lava": {
       "lava": [
-        402,
-        403,
-        404,
-        405
+        405,
+        406,
+        407,
+        408
       ]
     },
     "fire": {
       "fire": [
-        418,
-        419,
-        420,
-        421
+        421,
+        422,
+        423,
+        424
       ]
     },
     "portal": {
       "end_portal": [
-        406,
-        407,
-        408,
-        409
-      ],
-      "end_gateway": [
+        409,
         410,
         411,
-        412,
-        413
+        412
       ],
-      "nether_portal": [
+      "end_gateway": [
+        413,
         414,
         415,
-        416,
-        417
+        416
+      ],
+      "nether_portal": [
+        417,
+        418,
+        419,
+        420
       ]
     }
   }

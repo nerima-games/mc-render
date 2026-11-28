@@ -154,7 +154,7 @@ describe('block texture manifest mapping', () => {
       expect(tileIndexForBlockName('wheat_crop', 'side', { blockType: 'wheat_crop', stage: 0 }))
         .toStrictEqual(Result.succeed(211))
       expect(tileIndexForBlockName('wheat_crop', 'side', { blockType: 'wheat_crop', stage: 7 }))
-        .toStrictEqual(Result.succeed(388))
+        .toStrictEqual(Result.succeed(sourceManifest.variants.wheat_crop[7]))
       const wheatWithoutStage: GeometryQuad = {
         blockId: blockId(1),
         role: 'side',
@@ -268,7 +268,7 @@ describe('block texture manifest mapping', () => {
         nz: 1,
         ao: 0,
       }
-      expect(quadTileFromResolver(tileIndexResolver(() => 'wheat_crop'))(wheatQuad)).toStrictEqual(Result.succeed(388))
+      expect(quadTileFromResolver(tileIndexResolver(() => 'wheat_crop'))(wheatQuad)).toStrictEqual(Result.succeed(sourceManifest.variants.wheat_crop[7]))
     }),
   )
 
