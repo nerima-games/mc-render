@@ -1,5 +1,13 @@
 # @nerima-games/mc-render
 
+## 0.15.1
+
+### Patch Changes
+
+- Correct the moon phase cycle to advance once per simulation day.
+
+- Update mc-kernel to 0.19.0 and add map, slime ball, and copper block artwork.
+
 ## 0.15.0
 
 ### Minor Changes
