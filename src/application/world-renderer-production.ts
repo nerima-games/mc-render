@@ -215,7 +215,7 @@ const drawProductionPresentation = <TTexture extends RenderPresentationTexture>(
       },
       cameraYawRadians: camera.rotation.y,
       dimension: currentFrame.dimension ?? dimension,
-      moonPhase: Math.floor(timeOfDayTicks / (SKY_DAY_LENGTH_TICKS / SKY_MOON_PHASE_COUNT)),
+      moonPhase: Math.floor(currentFrame.simulationTick / SKY_DAY_LENGTH_TICKS) % SKY_MOON_PHASE_COUNT,
       partialTick: currentFrame.partialTick,
       simulationTick: currentFrame.simulationTick,
       timeOfDayTicks,
