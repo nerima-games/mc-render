@@ -460,6 +460,84 @@ describe('makeProductionWorldRenderer (the shipped composition)', () => {
     }),
   )
 
+  it.effect('advances the moon phase once per simulation day', () =>
+    Effect.gen(function* () {
+      const three = makeFakeThree()
+      const atlas = new THREE.Texture()
+      const renderer = yield* makeProductionWorldRenderer<
+        FakeCanvas,
+        FakeGeometry,
+        FakeMaterial,
+        FakeInstancedGeometry,
+        FakeShaderMaterial,
+        THREE.Texture,
+        THREE.BufferGeometry<THREE.NormalBufferAttributes>,
+        THREE.MeshBasicMaterial,
+        THREE.LineBasicMaterial,
+        THREE.PointsMaterial
+      >(
+        three,
+        FAKE_CANVAS,
+        VIEWPORT,
+        atlas,
+        { particles: { capacity: 2 } },
+        presentationSurface,
+      )
+      yield* renderer.draw(mirroredCameraState(undefined))
+      const sky = three.scene().members().find((object): object is THREE.Group =>
+        object instanceof THREE.Group && object.children.length === 7,
+      )
+      expect(sky).toBeDefined()
+      if (!sky) {
+        yield* renderer.dispose
+        atlas.dispose()
+        throw new Error('expected production sky group')
+      }
+      expect(sky.children[3]?.children[1]?.position.x).toBeCloseTo(10)
+
+      const [, , , moon] = sky.children
+      expect(moon).toBeInstanceOf(THREE.Group)
+      if (!(moon instanceof THREE.Group)) {
+        yield* renderer.dispose
+        atlas.dispose()
+        throw new Error('expected production moon group')
+      }
+      const [, shadow] = moon.children
+      expect(shadow).toBeDefined()
+      if (!shadow) {
+        yield* renderer.dispose
+        atlas.dispose()
+        throw new Error('expected production moon shadow')
+      }
+      const phaseCases = [
+        { tick: 0, time: 0, shadowX: 10 },
+        { tick: 23_999, time: 23_999, shadowX: 10 },
+        { tick: 24_000, time: 0, shadowX: 7.5 },
+        { tick: 24_001, time: 23_999, shadowX: 7.5 },
+        { tick: 48_000, time: 0, shadowX: 5 },
+        { tick: 72_000, time: 0, shadowX: 2.5 },
+        { tick: 96_000, time: 0, shadowX: 0 },
+        { tick: 120_000, time: 0, shadowX: -2.5 },
+        { tick: 144_000, time: 0, shadowX: -5 },
+        { tick: 168_000, time: 0, shadowX: -7.5 },
+        { tick: 191_999, time: 23_999, shadowX: -7.5 },
+        { tick: 192_000, time: 0, shadowX: 10 },
+      ]
+      for (const { tick, time, shadowX } of phaseCases) {
+        yield* renderer.advanceFrame({
+          ...makeAnimationClockInput(tick, 0, time),
+          deltaSecs: decodeDelta(0.1),
+          cameraPosition: { worldX: 0, worldY: 64, worldZ: 0 },
+        })
+        yield* renderer.draw(mirroredCameraState(undefined))
+        expect(shadow.position.x).toBeCloseTo(shadowX)
+      }
+
+      yield* renderer.dispose
+      atlas.dispose()
+    }),
+  )
+
   it.effect('tolerates optional water uniforms being absent', () =>
     Effect.gen(function* () {
       const three = makeFakeThree()
