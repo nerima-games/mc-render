@@ -28,6 +28,7 @@
     "test/fixtures/**",
     // Browser entry tests are typechecked with DOM libs in tsconfig.browser.json.
     "test/browser-runtime.test.ts",
+    "test/browser-public-api.test.ts",
     "src/browser.ts"
   ]
 }

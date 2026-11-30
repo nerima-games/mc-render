@@ -1575,6 +1575,7 @@ import {
   type ColorVisionCorrection,
 } from '@nerima-games/mc-render'
 import {
+  createPostProcessingFactory,
   GpuTimerService,
   GpuTimerServiceLayer,
   makeBrowserWorldRuntime,
@@ -1673,6 +1674,23 @@ extension. `GpuTimerServiceLayer(gl)` provides it as an Effect service, and
 milliseconds when a query is available and valid; unsupported, pending, or
 disjoint queries return `undefined`. GPU failures use
 `GpuTimerServiceFailure`.
+
+`createPostProcessingFactory(options)` returns the root entry's
+`PostProcessingRendererFactory`, which a host passes as the `postProcessing`
+option of `makeProductionWorldRenderer`. The options are the host callbacks
+`getPixelRatio`, `getViewport`, `getColorFilter`, `getQuality`, `onSurface`,
+`captureRefraction`, `onGpuTiming`, `onPresentedImage`, and `onSsim`.
+`captureRefraction(surface)` runs on every draw, so a host that renders no
+water refraction passes a no-op. `onSurface` receives the resolved Three.js
+renderer, scene, and camera. `onGpuTiming` receives
+`{ service, latestGpuTimeMs }`, where `service` is a `GpuTimerService` created
+over the surface's WebGL2 context, and reports `supported: false` when the
+timer query extension is absent. `onPresentedImage` receives each presented
+frame's pixels and `onSsim` its structural similarity against the reference
+chain; the readback and the comparison run on every draw. The option type is
+not exported as a name; derive it with
+`Parameters<typeof createPostProcessingFactory>[0]` when an annotation is
+needed.
 
 This entry uses the package's pinned Three.js dependency. Applications must
 provide a WebGL2-capable browser for rendering. The browser test job exercises
