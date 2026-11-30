@@ -1248,7 +1248,7 @@ const createPostProcessingSession = ({
   }
 }
 
-const createPostProcessingFactory = (
+export const createPostProcessingFactory = (
   options: BrowserPostProcessingFactoryOptions,
 ): PostProcessingRendererFactory => (surface) => {
   const browserSurface = requireBrowserPostProcessingSurface({ onSurface: options.onSurface, surface })

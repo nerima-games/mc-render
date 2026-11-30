@@ -22,7 +22,8 @@
     "apps/render-preview/**/*.ts",
     "apps/shader-probe/**/*.ts",
     "src/browser.ts",
-    "test/browser-runtime.test.ts"
+    "test/browser-runtime.test.ts",
+    "test/browser-public-api.test.ts"
   ],
   "exclude": ["node_modules", "coverage", "dist", "build"]
 }
