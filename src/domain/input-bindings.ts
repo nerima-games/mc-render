@@ -334,7 +334,7 @@ const suffixStrippedDisplayName = (code: string): string | undefined => {
 
 const displayNameForCode = (code: string): string => {
   const exact = DISPLAY_NAMES[code]
-  if (exact !== undefined) {
+  if (Object.hasOwn(DISPLAY_NAMES, code) && exact !== undefined) {
     return exact
   }
   const prefixed = prefixedDisplayName(code)
@@ -612,13 +612,18 @@ export const InputSettingsDecodeErrorSchema: Schema.Codec<InputSettingsDecodeErr
 const MIN_INPUT_CODE_LENGTH = 1
 /**
  * F-keys reserved for a game function: F1 HUD, F2 screenshot, F3 debug,
- * F5 view. They are reserved for remap and decode-time alike.
+ * F5 view. Reserved only for NEW assignments (`remap`): a settings blob
+ * written before the rule existed may still carry them, so decode does not
+ * treat them as reserved.
  */
-export const GAME_RESERVED_KEY_CODES: ReadonlySet<KeyCode> = new Set(['F1', 'F2', 'F3', 'F5'])
+const GAME_RESERVED_KEY_CODES: ReadonlySet<KeyCode> = new Set(['F1', 'F2', 'F3', 'F5'])
+
+/** True when `code` names an F-key the game reserves for its own function. */
+export const isGameReservedKeyCode = (code: InputCode): boolean => GAME_RESERVED_KEY_CODES.has(code)
+
 const RESERVED_INPUT_CODES: ReadonlySet<InputCode> = new Set([
   ESCAPE_KEY_CODE,
   FOCUS_NAVIGATION_KEY_CODE,
-  ...GAME_RESERVED_KEY_CODES,
 ])
 
 type ResultRuntimeShape<Success, Failure> =

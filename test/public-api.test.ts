@@ -54,6 +54,7 @@ import {
   makeHardwareConcurrency,
   makeWorkerCount,
   isColorFilterActive,
+  isGameReservedKeyCode,
   makeColorCorrectionPass,
   makeColorCorrectionShader,
   planColorCorrection,
@@ -359,6 +360,17 @@ describe('public input sequence API', () => {
     expectTypeOf<InputSnapshot['heldActions']>().toEqualTypeOf<ReadonlySet<InputAction>>()
     expectTypeOf<InputSnapshot['justTriggeredActions']>().toEqualTypeOf<ReadonlySet<InputAction>>()
     expect(sequence).toBe(0)
+  })
+})
+
+describe('public input key reservation API', () => {
+  it('exposes isGameReservedKeyCode and keeps the reserved set private', () => {
+    expect(isGameReservedKeyCode('F1')).toBe(true)
+    expect(isGameReservedKeyCode('F2')).toBe(true)
+    expect(isGameReservedKeyCode('F3')).toBe(true)
+    expect(isGameReservedKeyCode('F5')).toBe(true)
+    expect(isGameReservedKeyCode('F4')).toBe(false)
+    expect(isGameReservedKeyCode('KeyW')).toBe(false)
   })
 })
 

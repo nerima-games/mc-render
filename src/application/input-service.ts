@@ -57,6 +57,7 @@ import {
   type Bindings,
   type ClickLanding,
   type FocusTarget,
+  INPUT_ACTIONS,
   type InputAction,
   type InputCode,
   type KeyCode,
@@ -66,7 +67,6 @@ import {
   type PointerLockState,
   type RemapOutcome,
   type WheelDeltaMode,
-  actionForKey,
   bindingFor,
   codeForTouchAction,
   defaultBindings,
@@ -294,8 +294,8 @@ export type InputSnapshot = {
   readonly justPressed: ReadonlySet<InputCode>
   /**
    * Actions currently held, derived from `pressed` through the current bindings
-   * at snapshot time. Never contains `'escape'`, because Escape is owned by the
-   * frame-level handler and `actionForKey` never resolves it.
+   * at snapshot time. Never contains `'escape'`: the fixed action list excludes
+   * it, and Escape is owned by the frame-level handler.
    */
   readonly heldActions: ReadonlySet<InputAction>
   /**
@@ -1068,11 +1068,15 @@ const consumeReading = (current: InputState, sequence: number): InputState => {
   }
 }
 
+const BINDABLE_INPUT_ACTIONS: ReadonlyArray<Exclude<InputAction, 'escape'>> = INPUT_ACTIONS.filter(
+  (action): action is Exclude<InputAction, 'escape'> => action !== 'escape',
+)
+
 const actionsFor = (bindings: Bindings, codes: ReadonlySet<InputCode>): ReadonlySet<InputAction> => {
   const actions = new Set<InputAction>()
-  for (const code of codes) {
-    const action = actionForKey(bindings, code)
-    if (action !== undefined) {
+  for (const action of BINDABLE_INPUT_ACTIONS) {
+    const code = bindingFor(bindings, action)
+    if (code !== undefined && codes.has(code)) {
       actions.add(action)
     }
   }
@@ -1202,12 +1206,13 @@ export const makeInputService = (
       // Sampling only seals contribution buckets; it neither consumes nor changes input values.
       snapshot: Ref.modify(state, (current): [InputSnapshot, InputState] => {
         const wheelNotches = current.wheelMoves.reduce((total, move) => total + move.notches, NO_WHEEL_TRAVEL)
+        const justPressed = new Set(current.justPressed.keys())
         return [{
           bindings: current.bindings,
           gamepadAxes: current.gamepadAxes,
           heldActions: actionsFor(current.bindings, current.pressed),
-          justPressed: new Set(current.justPressed.keys()),
-          justTriggeredActions: actionsFor(current.bindings, new Set(current.justPressed.keys())),
+          justPressed,
+          justTriggeredActions: actionsFor(current.bindings, justPressed),
           keyboardFocus: maskedKeyboardFocus(current),
           pointerDelta: current.pointerMoves.reduce(
             (total, move) => makePointerDelta(total.x + move.delta.x, total.y + move.delta.y),

@@ -371,7 +371,7 @@ const keyDisplayName: (code: InputCode) => KeyDisplayName  // 画面上のキー
 const DEFAULT_BINDINGS: Record<Exclude<InputAction, 'escape'>, InputCode>
 const ESCAPE_OWNER: 'frame-handler'
 const ESCAPE_KEY_CODE: 'Escape'
-const GAME_RESERVED_KEY_CODES: ReadonlySet<KeyCode>  // F1 / F2 / F3 / F5（ゲーム機能が予約）
+const isGameReservedKeyCode: (code: InputCode) => boolean  // F1 / F2 / F3 / F5（ゲーム機能が予約）
 const GAMEPLAY_LISTENER_TARGET: 'window'
 const MODAL_LISTENER_TARGET: 'document'
 const bindingFor / actionForKey / remap / modalConsumedKeyReachesGameplay
@@ -584,6 +584,10 @@ non-finite, or out-of-range value returns `GamepadAxesInputError`.
 5. `key-reserved-by-game` — F1 / F2 / F3 / F5。ゲーム機能（HUD・スクリーンショット・デバッグ・視点）が予約
 6. `key-already-bound` — 1 キー 1 アクション。黙って奪うと、プレイヤーは実行できなくなった
    アクションと、その理由の手がかりの無さを同時に得る
+
+`key-reserved-by-game` の予約は**新規割り当て（`remap`）だけ**に効く。ルールができる前に
+保存された設定 blob が F キーをバインドしていても decode はそれを拒否せず、
+既存の F キーは他キーのリマップを妨げない。
 
 ### 2.4 `.code` であって `.key` ではない
 
@@ -1058,8 +1062,10 @@ host mapper is consulted.
 
 ## 2.12 Crack stage（`interaction-visuals`）
 
-root entry（`src/index.ts`）は `planCrackStage` と `CrackStageIndex` を
-再 export する（`src/domain/interaction-visuals.ts`）。`progress = 0` は
+root entry（`src/index.ts`）は `planCrackStage` と `CrackStageIndex`、
+`CrackStagePlan`、`InteractionVisualInputError` を再 export する
+（`src/domain/interaction-visuals.ts`）。selection-outline / first-person-pose /
+damage-feedback のプランナは root entry から再 export しない。`progress = 0` は
 ひび割れなし（stage 0）、`progress > 0` は 1..10 の 10 段階（stage 1..10）に写像する。
 
 ## 3. WorldRenderer — **実装済**

@@ -33,10 +33,10 @@ import {
   ESCAPE_OWNER,
   FOCUS_NAVIGATION_KEY_CODE,
   FOCUS_NAVIGATION_OWNER,
-  GAME_RESERVED_KEY_CODES,
   GAMEPLAY_LISTENER_TARGET,
   HOTBAR_FOCUS_GROUP,
   INPUT_ACTIONS,
+  isGameReservedKeyCode,
   isMouseButton,
   keyDisplayName,
   MODAL_LISTENER_TARGET,
@@ -112,6 +112,11 @@ describe('keyDisplayName', () => {
       expect(keyDisplayName('Slash')).toBe('Slash')
       expect(keyDisplayName('ArrowLeft')).toBe('Arrow')
       expect(keyDisplayName('ArrowRight')).toBe('Arrow')
+      // Prototype members are not display names: a plain-object lookup would
+      // return Object.prototype.constructor for 'constructor'.
+      expect(keyDisplayName('constructor')).toBe('constructor')
+      expect(keyDisplayName('__proto__')).toBe('__proto__')
+      expect(keyDisplayName('toString')).toBe('toString')
     }),
   )
 })
@@ -863,6 +868,40 @@ describe('InputService frame semantics', () => {
       yield* input.dispatch({ kind: 'future-event' } as unknown as Parameters<typeof input.dispatch>[0])
 
       expect(yield* input.snapshot).toStrictEqual(before)
+    }),
+  )
+})
+
+describe('REGRESSION: derived action sets agree with isActionActive / wasActionJustTriggered', () => {
+  it.effect('heldActions and justTriggeredActions match the per-action predicates for every action', () =>
+    Effect.gen(function* () {
+      const input = yield* makeInputService()
+
+      yield* input.dispatch({ kind: 'keydown', code: 'KeyW', target: GAMEPLAY_LISTENER_TARGET })
+      yield* input.dispatch({ kind: 'keydown', code: 'KeyE', target: GAMEPLAY_LISTENER_TARGET })
+      const reading = yield* input.snapshot
+
+      for (const action of INPUT_ACTIONS) {
+        expect(reading.heldActions.has(action)).toBe(yield* input.isActionActive(action, reading))
+        expect(reading.justTriggeredActions.has(action)).toBe(yield* input.wasActionJustTriggered(action, reading))
+      }
+    }),
+  )
+
+  it.effect('an initial binding mapping escape to another key adds nothing to either set', () =>
+    Effect.gen(function* () {
+      const bindings: Bindings = { ...defaultBindings(), escape: 'KeyZ' }
+      const input = yield* makeInputService(bindings)
+
+      yield* input.dispatch({ kind: 'keydown', code: 'KeyZ', target: GAMEPLAY_LISTENER_TARGET })
+      const reading = yield* input.snapshot
+
+      expect(reading.heldActions.has('escape')).toBe(false)
+      expect(reading.justTriggeredActions.has('escape')).toBe(false)
+      for (const action of INPUT_ACTIONS) {
+        expect(reading.heldActions.has(action)).toBe(yield* input.isActionActive(action, reading))
+        expect(reading.justTriggeredActions.has(action)).toBe(yield* input.wasActionJustTriggered(action, reading))
+      }
     }),
   )
 })
@@ -2518,15 +2557,38 @@ describe('REGRESSION: Tab belongs to the user agent, and is never taken away', (
 })
 
 describe('REGRESSION: game F-keys are reserved for a game function', () => {
-  it.effect('GAME_RESERVED_KEY_CODES names F1, F2, F3 and F5', () =>
+  it.effect('isGameReservedKeyCode names F1, F2, F3 and F5', () =>
     Effect.sync(() => {
-      expect(GAME_RESERVED_KEY_CODES.has('F1')).toBe(true)
-      expect(GAME_RESERVED_KEY_CODES.has('F2')).toBe(true)
-      expect(GAME_RESERVED_KEY_CODES.has('F3')).toBe(true)
-      expect(GAME_RESERVED_KEY_CODES.has('F5')).toBe(true)
-      expect(GAME_RESERVED_KEY_CODES.has('F4')).toBe(false)
+      expect(isGameReservedKeyCode('F1')).toBe(true)
+      expect(isGameReservedKeyCode('F2')).toBe(true)
+      expect(isGameReservedKeyCode('F3')).toBe(true)
+      expect(isGameReservedKeyCode('F5')).toBe(true)
+      expect(isGameReservedKeyCode('F4')).toBe(false)
     }),
   )
+
+  it('a settings blob that binds an F-key still decodes', () => {
+    const bindings = { ...defaultBindings(), openInventory: 'F3' }
+    const decoded = decodeBindings(bindings)
+
+    expect(Result.isSuccess(decoded)).toBe(true)
+    if (Result.isSuccess(decoded)) {
+      expect(decoded.success).toStrictEqual(bindings)
+    }
+    expect(Result.isSuccess(Schema.decodeUnknownResult(BindingsSchema, { onExcessProperty: 'error' })(bindings))).toBe(true)
+  })
+
+  it('an F-key already bound does not block remapping a different key, and the ok passes RemapOutcomeSchema', () => {
+    const bindings = { ...defaultBindings(), openInventory: 'F3' }
+    const outcome = remap(bindings, 'jump', 'KeyZ')
+
+    expect(outcome.kind).toBe('ok')
+    const inspected = Schema.decodeUnknownResult(RemapOutcomeSchema, { onExcessProperty: 'error' })(outcome)
+    expect(Result.isSuccess(inspected)).toBe(true)
+    if (Result.isSuccess(inspected)) {
+      expect(inspected.success.kind).toBe('ok')
+    }
+  })
 
   it.effect('remap rejects every reserved F-key with key-reserved-by-game', () =>
     Effect.sync(() => {
