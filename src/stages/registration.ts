@@ -66,6 +66,7 @@ import {
   type PointerLockPort,
   UNAVAILABLE_POINTER_LOCK,
 } from '../application/input-service.js'
+import { type InputAction, type MouseButton, acquiresPointerLock, defaultBindings } from '../domain/input-bindings.js'
 import {
   type MirroredCameraState,
   NO_VIEW_OFFSET,
@@ -73,7 +74,6 @@ import {
   mirrorLagSecs,
   mirroredCameraState,
 } from '../domain/camera-mirror.js'
-import { type MouseButton, acquiresPointerLock, defaultBindings } from '../domain/input-bindings.js'
 import { NO_PLAYER_CONTROL, type PlayerControlPort } from '../domain/player-control.js'
 import { PlayerService, type PlayerServiceApi } from '@nerima-games/mc-sim'
 import { RENDER_STAGE_IDS, UPSTREAM_STAGE_IDS } from './stage-ids.js'
@@ -175,7 +175,9 @@ export const makeRenderFrameState = (
     const input = yield* Ref.make<InputSnapshot>({
       bindings: defaultBindings(),
       gamepadAxes: { leftX: 0, leftY: 0, rightX: 0, rightY: 0 },
+      heldActions: new Set<InputAction>(),
       justPressed: new Set<string>(),
+      justTriggeredActions: new Set<InputAction>(),
       // No keyboard focus until the browser says otherwise. `undefined` and NOT
       // Slot 0: mx-ui hides every ring for `undefined` and lights slot 0 for
       // `0`, so a frame that has heard nothing must say nothing.

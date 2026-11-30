@@ -66,6 +66,7 @@ import {
   type PointerLockState,
   type RemapOutcome,
   type WheelDeltaMode,
+  actionForKey,
   bindingFor,
   codeForTouchAction,
   defaultBindings,
@@ -291,6 +292,18 @@ export type InputSnapshot = {
   readonly pressed: ReadonlySet<InputCode>
   /** Gameplay codes that went down in this reading; unchanged by endFrame. */
   readonly justPressed: ReadonlySet<InputCode>
+  /**
+   * Actions currently held, derived from `pressed` through the current bindings
+   * at snapshot time. Never contains `'escape'`, because Escape is owned by the
+   * frame-level handler and `actionForKey` never resolves it.
+   */
+  readonly heldActions: ReadonlySet<InputAction>
+  /**
+   * Actions whose bound code went down in this reading, derived from
+   * `justPressed` through the current bindings at snapshot time. Never contains
+   * `'escape'` for the same reason as `heldActions`.
+   */
+  readonly justTriggeredActions: ReadonlySet<InputAction>
   /**
    * Buttons clicked while the pointer was NOT locked, as captured in this reading.
    *
@@ -1055,6 +1068,17 @@ const consumeReading = (current: InputState, sequence: number): InputState => {
   }
 }
 
+const actionsFor = (bindings: Bindings, codes: ReadonlySet<InputCode>): ReadonlySet<InputAction> => {
+  const actions = new Set<InputAction>()
+  for (const code of codes) {
+    const action = actionForKey(bindings, code)
+    if (action !== undefined) {
+      actions.add(action)
+    }
+  }
+  return actions
+}
+
 export const makeInputService = (
   bindings: Bindings = defaultBindings(),
   /**
@@ -1181,7 +1205,9 @@ export const makeInputService = (
         return [{
           bindings: current.bindings,
           gamepadAxes: current.gamepadAxes,
+          heldActions: actionsFor(current.bindings, current.pressed),
           justPressed: new Set(current.justPressed.keys()),
+          justTriggeredActions: actionsFor(current.bindings, new Set(current.justPressed.keys())),
           keyboardFocus: maskedKeyboardFocus(current),
           pointerDelta: current.pointerMoves.reduce(
             (total, move) => makePointerDelta(total.x + move.delta.x, total.y + move.delta.y),

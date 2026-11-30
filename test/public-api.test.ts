@@ -1,7 +1,7 @@
 import { describe, expect, it } from '@effect/vitest'
 import { expectTypeOf } from 'vitest'
 import * as FastCheck from 'fast-check'
-import { Effect, Result, Schema } from 'effect'
+import { Brand, Effect, Result, Schema } from 'effect'
 import { DomainEventSchema, WorldPositionSchema } from '@nerima-games/mc-kernel'
 import {
   COLOR_VISION_CORRECTIONS,
@@ -21,6 +21,7 @@ import {
   LightningSeedSchema,
   LightningSequenceSchema,
   INITIAL_INPUT_SEQUENCE,
+  type InputAction,
   type InputSequence,
   type InputSnapshot,
   MeshingWorkerPoolFactoryOptionsSchema,
@@ -56,6 +57,7 @@ import {
   makeColorCorrectionPass,
   makeColorCorrectionShader,
   planColorCorrection,
+  planCrackStage,
   planLightningBolt,
   particleRequestForDomainEvent,
   planRenderEnvironment,
@@ -84,6 +86,7 @@ import {
   type ColorCorrectionShaderSource,
   type ColorFilterInput,
   type ColorVisionCoefficient,
+  type CrackStageIndex,
   type LightningBoltInput,
   type LightningFlash,
   type LightningSeed,
@@ -353,7 +356,27 @@ describe('public input sequence API', () => {
   it('exports the initial value and branded snapshot sequence from the package root', () => {
     const sequence: InputSequence = INITIAL_INPUT_SEQUENCE
     expectTypeOf<InputSnapshot['sequence']>().toEqualTypeOf<InputSequence>()
+    expectTypeOf<InputSnapshot['heldActions']>().toEqualTypeOf<ReadonlySet<InputAction>>()
+    expectTypeOf<InputSnapshot['justTriggeredActions']>().toEqualTypeOf<ReadonlySet<InputAction>>()
     expect(sequence).toBe(0)
+  })
+})
+
+describe('public crack stage API', () => {
+  const stageAt = (progress: number): CrackStageIndex | undefined => {
+    const plan = planCrackStage(progress)
+    expect(Result.isSuccess(plan)).toBe(true)
+    if (Result.isSuccess(plan)) {
+      return plan.success.stage
+    }
+    return undefined
+  }
+
+  it('re-exports planCrackStage and the branded CrackStageIndex from the package root', () => {
+    expectTypeOf<CrackStageIndex>().toEqualTypeOf<Brand.Branded<number, 'CrackStageIndex'>>()
+    expect(stageAt(0)).toBe(0)
+    expect(stageAt(0.5)).toBe(5)
+    expect(stageAt(1)).toBe(10)
   })
 })
 

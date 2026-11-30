@@ -86,6 +86,7 @@ export * from './domain/input-bindings.js'
 // The direction they map to, and the index step that direction takes.
 export * from './domain/focus-navigation.js'
 export * from './domain/gamepad-input.js'
+export * from './domain/interaction-visuals.js'
 export * from './domain/player-control.js'
 // Level-of-detail.ts decides which LOD tier a chunk is drawn at.
 // The same module measures the cost to the picture.
