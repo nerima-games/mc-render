@@ -36,7 +36,9 @@ import {
   GAMEPLAY_LISTENER_TARGET,
   HOTBAR_FOCUS_GROUP,
   INPUT_ACTIONS,
+  isGameReservedKeyCode,
   isMouseButton,
+  keyDisplayName,
   MODAL_LISTENER_TARGET,
   modalConsumedKeyReachesGameplay,
   MOUSE_BUTTONS,
@@ -85,6 +87,39 @@ const resultValue = <Value, Error>(result: Result.Result<Value, Error>): Value |
 }
 
 const FAST_CHECK_OPTIONS = { numRuns: 100, seed: 0x5eed }
+
+describe('keyDisplayName', () => {
+  it.effect('maps key codes to the on-screen names the HUD shows', () =>
+    Effect.sync(() => {
+      expect(keyDisplayName('KeyW')).toBe('W')
+      expect(keyDisplayName('Space')).toBe('Space')
+      expect(keyDisplayName('ShiftLeft')).toBe('Shift')
+      expect(keyDisplayName('ShiftRight')).toBe('Shift')
+      expect(keyDisplayName('ControlLeft')).toBe('Ctrl')
+      expect(keyDisplayName('AltLeft')).toBe('Alt')
+      expect(keyDisplayName('MetaLeft')).toBe('Meta')
+      expect(keyDisplayName('Numpad0')).toBe('0')
+      expect(keyDisplayName('Digit5')).toBe('5')
+      expect(keyDisplayName('F5')).toBe('F5')
+      expect(keyDisplayName('Escape')).toBe('Esc')
+      expect(keyDisplayName('Tab')).toBe('Tab')
+      expect(keyDisplayName('MouseLeft')).toBe('Left')
+      expect(keyDisplayName('MouseMiddle')).toBe('Middle')
+      expect(keyDisplayName('MouseRight')).toBe('Right')
+      // Fallback: an unknown code passes through unchanged, and a trailing
+      // `Left` is stripped. Mouse-button strings are spec-undefined; this is
+      // the minimal choice encoded by the mapping above.
+      expect(keyDisplayName('Slash')).toBe('Slash')
+      expect(keyDisplayName('ArrowLeft')).toBe('Arrow')
+      expect(keyDisplayName('ArrowRight')).toBe('Arrow')
+      // Prototype members are not display names: a plain-object lookup would
+      // return Object.prototype.constructor for 'constructor'.
+      expect(keyDisplayName('constructor')).toBe('constructor')
+      expect(keyDisplayName('__proto__')).toBe('__proto__')
+      expect(keyDisplayName('toString')).toBe('toString')
+    }),
+  )
+})
 
 describe('input sequence recovery', () => {
   it.effect('a foreign future reading does not prevent subsequent local consumption', () => Effect.gen(function* () {
@@ -729,6 +764,37 @@ describe('InputService frame semantics', () => {
     }),
   )
 
+  it.effect('snapshot derives heldActions and justTriggeredActions from the bound codes', () =>
+    Effect.gen(function* () {
+      const input = yield* makeInputService()
+
+      // KeyW is bound to moveForward in the defaults.
+      expect(actionForKey(defaultBindings(), 'KeyW')).toBe('moveForward')
+
+      yield* input.dispatch({ kind: 'keydown', code: 'KeyW', target: GAMEPLAY_LISTENER_TARGET })
+      const reading = yield* input.snapshot
+
+      expect(reading.heldActions.has('moveForward')).toBe(true)
+      expect(reading.justTriggeredActions.has('moveForward')).toBe(true)
+      expect(reading.heldActions.has('escape')).toBe(false)
+      expect(reading.justTriggeredActions.has('escape')).toBe(false)
+
+      // An unbound code drives no action in either set.
+      yield* input.dispatch({ kind: 'keydown', code: 'KeyZ', target: GAMEPLAY_LISTENER_TARGET })
+      const withUnbound = yield* input.snapshot
+      expect(withUnbound.heldActions.has('moveForward')).toBe(true)
+      expect(withUnbound.heldActions.size).toBe(1)
+      expect(withUnbound.justTriggeredActions.has('moveForward')).toBe(true)
+      expect(withUnbound.justTriggeredActions.size).toBe(1)
+
+      // endFrame consumes the edge but not the held level.
+      yield* input.endFrame(reading)
+      const after = yield* input.snapshot
+      expect(after.heldActions.has('moveForward')).toBe(true)
+      expect(after.justTriggeredActions.size).toBe(0)
+    }),
+  )
+
   it.effect('pointer motion is ignored while the pointer is NOT locked', () =>
     Effect.gen(function* () {
       const input = yield* makeInputService()
@@ -802,6 +868,40 @@ describe('InputService frame semantics', () => {
       yield* input.dispatch({ kind: 'future-event' } as unknown as Parameters<typeof input.dispatch>[0])
 
       expect(yield* input.snapshot).toStrictEqual(before)
+    }),
+  )
+})
+
+describe('REGRESSION: derived action sets agree with isActionActive / wasActionJustTriggered', () => {
+  it.effect('heldActions and justTriggeredActions match the per-action predicates for every action', () =>
+    Effect.gen(function* () {
+      const input = yield* makeInputService()
+
+      yield* input.dispatch({ kind: 'keydown', code: 'KeyW', target: GAMEPLAY_LISTENER_TARGET })
+      yield* input.dispatch({ kind: 'keydown', code: 'KeyE', target: GAMEPLAY_LISTENER_TARGET })
+      const reading = yield* input.snapshot
+
+      for (const action of INPUT_ACTIONS) {
+        expect(reading.heldActions.has(action)).toBe(yield* input.isActionActive(action, reading))
+        expect(reading.justTriggeredActions.has(action)).toBe(yield* input.wasActionJustTriggered(action, reading))
+      }
+    }),
+  )
+
+  it.effect('an initial binding mapping escape to another key adds nothing to either set', () =>
+    Effect.gen(function* () {
+      const bindings: Bindings = { ...defaultBindings(), escape: 'KeyZ' }
+      const input = yield* makeInputService(bindings)
+
+      yield* input.dispatch({ kind: 'keydown', code: 'KeyZ', target: GAMEPLAY_LISTENER_TARGET })
+      const reading = yield* input.snapshot
+
+      expect(reading.heldActions.has('escape')).toBe(false)
+      expect(reading.justTriggeredActions.has('escape')).toBe(false)
+      for (const action of INPUT_ACTIONS) {
+        expect(reading.heldActions.has(action)).toBe(yield* input.isActionActive(action, reading))
+        expect(reading.justTriggeredActions.has(action)).toBe(yield* input.wasActionJustTriggered(action, reading))
+      }
     }),
   )
 })
@@ -2452,6 +2552,86 @@ describe('REGRESSION: Tab belongs to the user agent, and is never taken away', (
       expect(ESCAPE_POLICY.owner).toBe('frame-handler')
       expect(FOCUS_NAVIGATION_POLICY.owner).toBe('user-agent')
       expect(FOCUS_NAVIGATION_POLICY.rationale).toContain('2.1.2')
+    }),
+  )
+})
+
+describe('REGRESSION: game F-keys are reserved for a game function', () => {
+  it.effect('isGameReservedKeyCode names F1, F2, F3 and F5', () =>
+    Effect.sync(() => {
+      expect(isGameReservedKeyCode('F1')).toBe(true)
+      expect(isGameReservedKeyCode('F2')).toBe(true)
+      expect(isGameReservedKeyCode('F3')).toBe(true)
+      expect(isGameReservedKeyCode('F5')).toBe(true)
+      expect(isGameReservedKeyCode('F4')).toBe(false)
+    }),
+  )
+
+  it('a settings blob that binds an F-key still decodes', () => {
+    const bindings = { ...defaultBindings(), openInventory: 'F3' }
+    const decoded = decodeBindings(bindings)
+
+    expect(Result.isSuccess(decoded)).toBe(true)
+    if (Result.isSuccess(decoded)) {
+      expect(decoded.success).toStrictEqual(bindings)
+    }
+    expect(Result.isSuccess(Schema.decodeUnknownResult(BindingsSchema, { onExcessProperty: 'error' })(bindings))).toBe(true)
+  })
+
+  it('an F-key already bound does not block remapping a different key, and the ok passes RemapOutcomeSchema', () => {
+    const bindings = { ...defaultBindings(), openInventory: 'F3' }
+    const outcome = remap(bindings, 'jump', 'KeyZ')
+
+    expect(outcome.kind).toBe('ok')
+    const inspected = Schema.decodeUnknownResult(RemapOutcomeSchema, { onExcessProperty: 'error' })(outcome)
+    expect(Result.isSuccess(inspected)).toBe(true)
+    if (Result.isSuccess(inspected)) {
+      expect(inspected.success.kind).toBe('ok')
+    }
+  })
+
+  it.effect('remap rejects every reserved F-key with key-reserved-by-game', () =>
+    Effect.sync(() => {
+      for (const key of ['F1', 'F2', 'F3', 'F5']) {
+        const outcome = remap(defaultBindings(), 'attack', key)
+
+        expect(outcome.kind).toBe('rejected')
+        expect(outcome.kind === 'rejected' && outcome.rejection.reason).toBe('key-reserved-by-game')
+      }
+    }),
+  )
+
+  it.effect('an unreserved F-key is still bindable', () =>
+    Effect.sync(() => {
+      expect(remap(defaultBindings(), 'attack', 'F4').kind).toBe('ok')
+    }),
+  )
+
+  it.effect('a rejected F-key rebind leaves the service state untouched', () =>
+    Effect.gen(function* () {
+      const input = yield* makeInputService()
+
+      const outcome = yield* input.rebind('jump', 'F1')
+
+      expect(outcome.kind).toBe('rejected')
+      expect((yield* input.bindings)['jump']).toBe('Space')
+    }),
+  )
+
+  it.effect('the rejection round-trips through RemapOutcomeSchema', () =>
+    Effect.sync(() => {
+      const outcome = remap(defaultBindings(), 'attack', 'F1')
+      const inspected = Schema.decodeUnknownResult(RemapOutcomeSchema, {
+        onExcessProperty: 'error',
+      })(outcome)
+
+      expect(Result.isSuccess(inspected)).toBe(true)
+      if (Result.isSuccess(inspected)) {
+        expect(inspected.success.kind).toBe('rejected')
+        if (inspected.success.kind === 'rejected') {
+          expect(inspected.success.rejection.reason).toBe('key-reserved-by-game')
+        }
+      }
     }),
   )
 })

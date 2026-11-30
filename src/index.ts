@@ -86,6 +86,14 @@ export * from './domain/input-bindings.js'
 // The direction they map to, and the index step that direction takes.
 export * from './domain/focus-navigation.js'
 export * from './domain/gamepad-input.js'
+// Crack-stage visuals only: the root entry deliberately does not re-export the
+// Selection-outline, first-person-pose or damage-feedback planners.
+export { planCrackStage } from './domain/interaction-visuals.js'
+export type {
+  CrackStageIndex,
+  CrackStagePlan,
+  InteractionVisualInputError,
+} from './domain/interaction-visuals.js'
 export * from './domain/player-control.js'
 // Level-of-detail.ts decides which LOD tier a chunk is drawn at.
 // The same module measures the cost to the picture.

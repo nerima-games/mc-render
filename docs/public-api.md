@@ -366,9 +366,12 @@ const MOUSE_BUTTONS / MOUSE_BUTTON_BY_INDEX
 type InputValidationError = { readonly _tag: 'InputValidationError'; ... }
 const mouseButtonForIndex: (index: unknown) => Result.Result<MouseButton, InputValidationError>
 const isMouseButton: (code: InputCode) => code is MouseButton
+type KeyDisplayName = Brand.Branded<string, 'KeyDisplayName'>
+const keyDisplayName: (code: InputCode) => KeyDisplayName  // 画面上のキー名（Esc / Ctrl / W / Left ...）
 const DEFAULT_BINDINGS: Record<Exclude<InputAction, 'escape'>, InputCode>
 const ESCAPE_OWNER: 'frame-handler'
 const ESCAPE_KEY_CODE: 'Escape'
+const isGameReservedKeyCode: (code: InputCode) => boolean  // F1 / F2 / F3 / F5（ゲーム機能が予約）
 const GAMEPLAY_LISTENER_TARGET: 'window'
 const MODAL_LISTENER_TARGET: 'document'
 const bindingFor / actionForKey / remap / modalConsumedKeyReachesGameplay
@@ -423,6 +426,8 @@ type InputSnapshot = {
   readonly bindings: Bindings                    // この reading のアクション対応
   readonly pressed: ReadonlySet<InputCode>       // キー + ロック中に押されたボタン
   readonly justPressed: ReadonlySet<InputCode>   // sequence までの未消費エッジ
+  readonly heldActions: ReadonlySet<InputAction>      // pressed を現在のバインドで射影。escape を含まない
+  readonly justTriggeredActions: ReadonlySet<InputAction> // justPressed を現在のバインドで射影。escape を含まない
   readonly uiClicks: ReadonlySet<MouseButton>    // sequence までの非ロック中のクリック
   // 同じクリックを「ボタン + 落ちた先」の対で。uiClicks はこれの射影（§2.11）
   readonly uiClickLandings: ReadonlyArray<UiClick>
@@ -570,12 +575,19 @@ non-finite, or out-of-range value returns `GamepadAxesInputError`.
 設定画面（mx-ui）から駆動されるものであり、リバインドの拒否は**通常の結果**であって例外ではない。
 プレイヤーに理由を見せる必要がある。
 
-拒否理由は 3 つ、優先順に:
+拒否理由は優先順に:
 
 1. `escape-is-not-bindable` — アクションとしても**キーとしても**不可。第 2 の所有者を作らせない
 2. `unknown-action` — 壊れた永続設定 blob から実行時に到達しうる
-3. `key-already-bound` — 1 キー 1 アクション。黙って奪うと、プレイヤーは実行できなくなった
+3. `invalid-key` — キーが空でない文字列でない
+4. `key-reserved-by-user-agent` — Tab。ブラウザがキーボードフォーカス移動に使う
+5. `key-reserved-by-game` — F1 / F2 / F3 / F5。ゲーム機能（HUD・スクリーンショット・デバッグ・視点）が予約
+6. `key-already-bound` — 1 キー 1 アクション。黙って奪うと、プレイヤーは実行できなくなった
    アクションと、その理由の手がかりの無さを同時に得る
+
+`key-reserved-by-game` の予約は**新規割り当て（`remap`）だけ**に効く。ルールができる前に
+保存された設定 blob が F キーをバインドしていても decode はそれを拒否せず、
+既存の F キーは他キーのリマップを妨げない。
 
 ### 2.4 `.code` であって `.key` ではない
 
@@ -1047,6 +1059,14 @@ pointer-lock acquisition uses the landing.
 exported for hosts and tests. A missing or null target resolves to `elsewhere`;
 a target identical to the non-null canvas resolves to `lock-target` before the
 host mapper is consulted.
+
+## 2.12 Crack stage（`interaction-visuals`）
+
+root entry（`src/index.ts`）は `planCrackStage` と `CrackStageIndex`、
+`CrackStagePlan`、`InteractionVisualInputError` を再 export する
+（`src/domain/interaction-visuals.ts`）。selection-outline / first-person-pose /
+damage-feedback のプランナは root entry から再 export しない。`progress = 0` は
+ひび割れなし（stage 0）、`progress > 0` は 1..10 の 10 段階（stage 1..10）に写像する。
 
 ## 3. WorldRenderer — **実装済**
 

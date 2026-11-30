@@ -67,7 +67,7 @@
  * resolution and the Escape rule be tested in Node under
  * `environment: 'node'` — no jsdom, no Playwright, no SwiftShader.
  */
-import { Result, Schema } from 'effect'
+import { Brand, Result, Schema } from 'effect'
 
 
 /**
@@ -263,6 +263,95 @@ export type InputCode = KeyCode | MouseButton
 /** True when a code names a mouse button rather than a keyboard key. */
 export const isMouseButton = (code: InputCode): code is MouseButton =>
   MOUSE_BUTTONS.some((button) => button === code)
+
+/**
+ * A human-facing name for an `InputCode`, for on-screen key prompts.
+ *
+ * Mouse-button strings are not part of the keyboard spec, so the mapping here
+ * is a minimal choice: left/middle/right read `'Left'`/`'Middle'`/`'Right'`.
+ * The value is branded so a raw string cannot silently pass as a display name,
+ * while remaining a plain string at runtime.
+ */
+export type KeyDisplayName = Brand.Branded<string, 'KeyDisplayName'>
+
+const DISPLAY_NAMES: Readonly<Record<string, string>> = {
+  AltLeft: 'Alt',
+  AltRight: 'Alt',
+  ControlLeft: 'Ctrl',
+  ControlRight: 'Ctrl',
+  Escape: 'Esc',
+  MetaLeft: 'Meta',
+  MetaRight: 'Meta',
+  MouseLeft: 'Left',
+  MouseMiddle: 'Middle',
+  MouseRight: 'Right',
+  ShiftLeft: 'Shift',
+  ShiftRight: 'Shift',
+  Space: 'Space',
+  Tab: 'Tab',
+}
+
+const KEY_PREFIX = 'Key'
+const DIGIT_PREFIX = 'Digit'
+const NUMPAD_PREFIX = 'Numpad'
+const LEFT_SUFFIX = 'Left'
+const RIGHT_SUFFIX = 'Right'
+const SINGLE_CHARACTER_LENGTH = 1
+const START_INDEX = 0
+
+const singleCharacterAfter = (code: string, prefix: string): string | undefined => {
+  if (code.length !== prefix.length + SINGLE_CHARACTER_LENGTH || !code.startsWith(prefix)) {
+    return undefined
+  }
+  return code.slice(prefix.length)
+}
+
+const prefixedDisplayName = (code: string): string | undefined => {
+  const keyLetter = singleCharacterAfter(code, KEY_PREFIX)
+  if (keyLetter !== undefined && keyLetter >= 'A' && keyLetter <= 'Z') {
+    return keyLetter
+  }
+  const digit = singleCharacterAfter(code, DIGIT_PREFIX)
+  if (digit !== undefined && digit >= '0' && digit <= '9') {
+    return digit
+  }
+  const numpadDigit = singleCharacterAfter(code, NUMPAD_PREFIX)
+  if (numpadDigit !== undefined && numpadDigit >= '0' && numpadDigit <= '9') {
+    return numpadDigit
+  }
+  return undefined
+}
+
+const suffixStrippedDisplayName = (code: string): string | undefined => {
+  if (code.endsWith(LEFT_SUFFIX)) {
+    return code.slice(START_INDEX, -LEFT_SUFFIX.length)
+  }
+  if (code.endsWith(RIGHT_SUFFIX)) {
+    return code.slice(START_INDEX, -RIGHT_SUFFIX.length)
+  }
+  return undefined
+}
+
+const displayNameForCode = (code: string): string => {
+  const exact = DISPLAY_NAMES[code]
+  if (Object.hasOwn(DISPLAY_NAMES, code) && exact !== undefined) {
+    return exact
+  }
+  const prefixed = prefixedDisplayName(code)
+  if (prefixed !== undefined) {
+    return prefixed
+  }
+  const suffixStripped = suffixStrippedDisplayName(code)
+  if (suffixStripped !== undefined) {
+    return suffixStripped
+  }
+  return code
+}
+
+const makeKeyDisplayName = Brand.nominal<KeyDisplayName>()
+
+export const keyDisplayName = (code: InputCode): KeyDisplayName =>
+  makeKeyDisplayName(displayNameForCode(code))
 
 const isInputAction = (value: string): value is InputAction =>
   INPUT_ACTIONS.some((action) => action === value)
@@ -521,7 +610,21 @@ export const InputSettingsDecodeErrorSchema: Schema.Codec<InputSettingsDecodeErr
 })
 
 const MIN_INPUT_CODE_LENGTH = 1
-const RESERVED_INPUT_CODES: ReadonlySet<InputCode> = new Set([ESCAPE_KEY_CODE, FOCUS_NAVIGATION_KEY_CODE])
+/**
+ * F-keys reserved for a game function: F1 HUD, F2 screenshot, F3 debug,
+ * F5 view. Reserved only for NEW assignments (`remap`): a settings blob
+ * written before the rule existed may still carry them, so decode does not
+ * treat them as reserved.
+ */
+const GAME_RESERVED_KEY_CODES: ReadonlySet<KeyCode> = new Set(['F1', 'F2', 'F3', 'F5'])
+
+/** True when `code` names an F-key the game reserves for its own function. */
+export const isGameReservedKeyCode = (code: InputCode): boolean => GAME_RESERVED_KEY_CODES.has(code)
+
+const RESERVED_INPUT_CODES: ReadonlySet<InputCode> = new Set([
+  ESCAPE_KEY_CODE,
+  FOCUS_NAVIGATION_KEY_CODE,
+])
 
 type ResultRuntimeShape<Success, Failure> =
   | {
@@ -723,6 +826,7 @@ export type RemapRejection = {
   readonly reason:
     | 'escape-is-not-bindable'
     | 'key-reserved-by-user-agent'
+    | 'key-reserved-by-game'
     | 'key-already-bound'
     | 'unknown-action'
     | 'invalid-key'
@@ -745,6 +849,7 @@ export const RemapOutcomeSchema: Schema.Codec<RemapOutcome> = Schema.Union([
       reason: Schema.Literals([
         'escape-is-not-bindable',
         'key-reserved-by-user-agent',
+        'key-reserved-by-game',
         'key-already-bound',
         'unknown-action',
         'invalid-key',
@@ -770,6 +875,12 @@ const ownershipRemapRejection = (
         `(FOCUS_NAVIGATION_OWNER = '${FOCUS_NAVIGATION_OWNER}'), which moves keyboard focus with it. ` +
         'The only way to stop that is preventDefault(), which traps keyboard users inside the canvas.',
       reason: 'key-reserved-by-user-agent',
+    }
+  }
+  if (GAME_RESERVED_KEY_CODES.has(key)) {
+    return {
+      message: `'${key}' is reserved for a game function (F1 HUD, F2 screenshot, F3 debug, F5 view).`,
+      reason: 'key-reserved-by-game',
     }
   }
   return
