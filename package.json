@@ -60,6 +60,7 @@
     "prepublishOnly": "pnpm verify && pnpm package:verify",
     "preview": "tsx apps/preview-render/main.ts",
     "preview:web": "vite preview",
+    "status:tiles": "tsx scripts/status/texture-tiles.ts",
     "test": "vitest run",
     "test:browser": "playwright test --grep-invert 'render preview' && playwright test --grep 'render preview'",
     "test:coverage": "vitest run --coverage",

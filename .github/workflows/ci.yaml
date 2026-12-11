@@ -50,6 +50,8 @@ jobs:
   ci:
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    outputs:
+      texture_tiles_check: ${{ steps.tiles.outputs.check }}
 
     steps:
       - name: Checkout
@@ -79,7 +81,17 @@ jobs:
           NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Install dependencies
+        id: install
         run: nix develop --command pnpm install --frozen-lockfile
+
+      # The count is independent of Verify, so a failing test still publishes it.
+      # The status job reads it from the job output because it installs nothing.
+      - name: Measure texture tiles
+        id: tiles
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: |
+          nix develop --command pnpm status:tiles --out texture-tiles-check.json
+          echo "check=$(jq -c . texture-tiles-check.json)" >> "$GITHUB_OUTPUT"
 
       - name: Verify generated item icon artifacts
         run: nix develop --command pnpm exec tsx scripts/generate-item-icons.ts --check
@@ -133,13 +145,19 @@ jobs:
         with:
           persist-credentials: false
 
-      # No mc-render test measures a ledger row that completion-criteria.md of
-      # mc-compose marks `implemented`, nor the `content/texture-tiles` count,
-      # so the list is empty. The run is still published so the (mc-render, ci)
-      # source the status site expects is present. Add a check here when a test
-      # measures a row directly.
+      # The only check mc-render publishes is `content/texture-tiles`. When the
+      # ci job did not reach the measurement, the list stays empty and the run
+      # is still published so the (mc-render, ci) source the status site expects
+      # is present. Add a check here when a test measures a ledger row directly.
       - name: Write status checks
-        run: echo '[]' > status-checks.json
+        env:
+          TEXTURE_TILES_CHECK: ${{ needs.ci.outputs.texture_tiles_check }}
+        run: |
+          if [ -n "${TEXTURE_TILES_CHECK}" ]; then
+            jq -n --argjson check "${TEXTURE_TILES_CHECK}" '[$check]' > status-checks.json
+          else
+            echo '[]' > status-checks.json
+          fi
 
       - name: Publish status
         uses: nerima-games/mc-compose/.github/actions/status-publish@cae54a6f4d54f2f2ac30c44508d6259a02f12f28
