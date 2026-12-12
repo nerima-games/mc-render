@@ -74,6 +74,7 @@ import {
   CHUNK_SHADER_UNIFORMS,
   chunkShaderSource,
 } from '../domain/chunk-shader.js'
+import { type ChunkUploadSnapshot, type UploadTracker, makeUploadTracker } from './chunk-upload-observation.js'
 import {
   DAY_SKY_COLOR,
   DEFAULT_DIMENSION,
@@ -566,6 +567,7 @@ type Region<TGeometry> = { keys: Map<ChunkKey, number>; mask: number; layers: Ar
 
 /** A chunk's live layer meshes, disposable geometries, and the bounds culling reads. */
 type ChunkEntry<TGeometry> = {
+  readonly layers: ReadonlyArray<RenderedChunkLayer<TGeometry>>
   readonly meshes: ReadonlyArray<ThreeMesh>
   readonly geometries: ReadonlyArray<TGeometry>
   readonly bounds: AxisAlignedBounds | undefined
@@ -593,6 +595,34 @@ const regionLocation = (key: ChunkKey): { bit: number; key: string } | undefined
   }
 }
 
+const uploadPart = <TGeometry>(layer: RenderedChunkLayer<TGeometry>) => ({
+  state: layer.upload?.state() ?? 'unobservable',
+  visible: layer.mesh.visible,
+})
+
+const regionUploadParts = <TGeometry>(entry: ChunkEntry<TGeometry>, source: ChunkGeometryBuffers | undefined) => {
+  const { region } = entry
+  if (source === undefined || source.indexCount === EMPTY_INDEX_COUNT || region === undefined) { return [] }
+  const bit = region.keys.get(entry.update.key)
+  if (bit === undefined || (region.mask & bit) === EMPTY_INDEX_COUNT) {
+    return [{ state: 'meshed' as const, visible: false }]
+  }
+  const layers = region.layers.filter((layer) => layer.sources?.includes(source))
+  if (layers.length === EMPTY_INDEX_COUNT) { return [{ state: 'meshed' as const, visible: false }] }
+  return layers.map(uploadPart)
+}
+
+const chunkUploadSnapshot = <TGeometry>(entry: ChunkEntry<TGeometry> | undefined): ChunkUploadSnapshot | undefined => {
+  if (entry === undefined) { return undefined }
+  return {
+    parts: [
+      ...entry.layers.map(uploadPart),
+      ...regionUploadParts(entry, entry.update.buffers),
+      ...regionUploadParts(entry, entry.update.cutoutBuffers),
+    ],
+  }
+}
+
 type TransparentSortCamera = {
   readonly pitch: number
   readonly yaw: number
@@ -603,6 +633,7 @@ type TransparentFaceVertices = { readonly first: number; readonly fourth: number
 type TransparentFaceCenter = { readonly x: number; readonly y: number; readonly z: number }
 
 type TransparentSortState = {
+  readonly upload: UploadTracker | undefined
   readonly positionsView: DataView
   readonly sourceIndicesView: DataView
   readonly sortedIndices: Uint32Array
@@ -622,6 +653,8 @@ type ChunkLayerDefinition<TMaterial> = {
 }
 
 type RenderedChunkLayer<TGeometry> = {
+  readonly upload: UploadTracker | undefined
+  readonly sources?: ReadonlyArray<ChunkGeometryBuffers>
   readonly bounds: AxisAlignedBounds | undefined
   readonly geometry: TGeometry
   readonly mesh: ThreeMesh
@@ -631,6 +664,7 @@ type RenderedChunkLayer<TGeometry> = {
 const createTransparentSortState = (
   buffers: ChunkGeometryBuffers,
   shouldSort: boolean,
+  upload: UploadTracker | undefined,
   createIndexAttribute: (indices: Uint32Array) => ThreeDynamicBufferAttribute,
 ): TransparentSortState | undefined => {
   if (!shouldSort) {
@@ -663,6 +697,7 @@ const createTransparentSortState = (
       buffers.indices.byteOffset,
       buffers.indices.byteLength,
     ),
+    upload,
   }
 }
 
@@ -833,6 +868,7 @@ const writeSortedTransparentIndices = (state: TransparentSortState): void => {
     orderChanged = copyTransparentFaceIndices(state, sortedFace) || orderChanged
   }
   if (orderChanged) {
+    state.upload?.invalidate(state.indexAttribute)
     state.indexAttribute.needsUpdate = true
   }
 }
@@ -955,6 +991,8 @@ export type WorldRendererEntityModelDiagnostic = Readonly<{
  * one somebody eventually adds a light to.
  */
 export type WorldRenderer = DrawPort & {
+  readonly enableUploadObservation?: () => void
+  readonly readChunkUpload?: (key: ChunkKey) => Effect.Effect<ChunkUploadSnapshot | undefined>
   /** Canvas weather runtime. Call once per simulation frame. */
   readonly weather: WeatherRenderer
   /** Apply a precomputed sky, sun and fog state without recreating GPU resources. */
@@ -1833,8 +1871,10 @@ export const makeWorldRenderer = <
     ])
     const regionState: {
       camera: MirroredCameraState | undefined
+      observeUploads: boolean
       regions: Map<string, Region<TGeometry>>
-    } = { camera: undefined, regions: new Map() }
+      uploads: Set<UploadTracker>
+    } = { camera: undefined, observeUploads: false, regions: new Map(), uploads: new Set() }
     const entityAssets: {
       readonly entityGeometries: Map<string, TGeometry>
       entityMaterial: TEntityMaterial | TMaterial | null
@@ -1963,6 +2003,7 @@ export const makeWorldRenderer = <
         return {
           bounds: combineBounds(bounds, ops.chunkLayerBounds([update.buffers, update.cutoutBuffers])),
           geometries: renderedLayers.map(({ geometry }) => geometry),
+          layers: renderedLayers,
           meshes: renderedLayers.map(({ mesh }) => mesh),
           region: regionState.regions.get(regionLocation(update.key)?.key ?? ''),
           regionKey: regionLocation(update.key)?.key,
@@ -2054,11 +2095,14 @@ export const makeWorldRenderer = <
 
       buildGeometry: (
         buffers: ChunkLayerBuffers,
+        upload: UploadTracker | undefined,
         indexAttribute?: ThreeDynamicBufferAttribute,
       ): TGeometry => {
         const geometry = new three.BufferGeometry()
         ops.attachChunkGeometryAttributes(geometry, buffers)
-        geometry.setIndex(indexAttribute ?? new three.BufferAttribute(buffers.indices, INDEX_ITEM_SIZE, false))
+        const index = indexAttribute ?? new three.BufferAttribute(buffers.indices, INDEX_ITEM_SIZE, false)
+        upload?.watch(index)
+        geometry.setIndex(index)
         /* Before the first render, not lazily. See `ThreeBufferGeometry`: three
            computes this on demand and warns on an empty position attribute, and
            an empty chunk is the normal case at the edge of the loaded world. */
@@ -2080,12 +2124,15 @@ export const makeWorldRenderer = <
         material: TMaterial | TUsedMaterial,
         sortTransparent: boolean,
       ): RenderedChunkLayer<TGeometry> => {
+        const upload = ops.makeUploadTracker()
+        if (upload !== undefined && 'wireframe' in material && material.wireframe === true) { upload.unobservable() }
         const sortState = createTransparentSortState(
           buffers,
           sortTransparent,
+          upload,
           (indices) => new three.BufferAttribute(indices, INDEX_ITEM_SIZE, false),
         )
-        const geometry = ops.buildGeometry(buffers, sortState?.indexAttribute)
+        const geometry = ops.buildGeometry(buffers, upload, sortState?.indexAttribute)
         const { bounds, mesh } = addChunkMesh(
           geometry,
           material,
@@ -2093,7 +2140,7 @@ export const makeWorldRenderer = <
           (layerGeometry, layerMaterial) => new three.Mesh(layerGeometry, layerMaterial),
           scene,
         )
-        return { bounds, geometry, mesh, transparentSort: sortStateForBounds(sortState, bounds) }
+        return { bounds, geometry, mesh, transparentSort: sortStateForBounds(sortState, bounds), upload }
       },
 
       chunkLayerBounds: (parts: ReadonlyArray<ChunkGeometryBuffers | undefined>): AxisAlignedBounds | undefined =>
@@ -2118,6 +2165,13 @@ export const makeWorldRenderer = <
         geometry.setIndex(new three.BufferAttribute(buffers.indices, INDEX_ITEM_SIZE, false))
         geometry.computeBoundingSphere()
         return geometry
+      },
+
+      disableUploadObservation: (): void => {
+        if (typeof canvas === 'object' && canvas !== null && 'removeEventListener' in canvas && typeof canvas.removeEventListener === 'function') {
+          canvas.removeEventListener('webglcontextlost', ops.onUploadContextLost)
+        }
+        regionState.uploads.clear()
       },
 
       disposeChunksAndEntities: (
@@ -2160,6 +2214,14 @@ export const makeWorldRenderer = <
             geometry.dispose()
             entityAssets.entityGeometries.delete(key)
           }
+        }
+      },
+
+      enableUploadObservation: (): void => {
+        if (regionState.observeUploads) { return }
+        regionState.observeUploads = true
+        if (typeof canvas === 'object' && canvas !== null && 'addEventListener' in canvas && typeof canvas.addEventListener === 'function') {
+          canvas.addEventListener('webglcontextlost', ops.onUploadContextLost)
         }
       },
 
@@ -2261,6 +2323,13 @@ export const makeWorldRenderer = <
         return entityAssets.itemIconMaterial
       },
 
+      makeUploadTracker: (): UploadTracker | undefined => {
+        if (!regionState.observeUploads) { return undefined }
+        const tracker = makeUploadTracker()
+        regionState.uploads.add(tracker)
+        return tracker
+      },
+
       markRegionDirty: (key: ChunkKey, dirty: Map<string, Region<TGeometry>>): void => {
         const location = regionLocation(key)
         if (location !== undefined) {
@@ -2272,6 +2341,10 @@ export const makeWorldRenderer = <
           region.keys.set(key, location.bit)
           dirty.set(location.key, region)
         }
+      },
+
+      onUploadContextLost: (): void => {
+        for (const tracker of regionState.uploads) { tracker.reset() }
       },
 
       rebuildDirtyRegions: (keys: ReadonlyMap<string, Region<TGeometry>>, current: ReadonlyMap<ChunkKey, ChunkEntry<TGeometry>>): void => {
@@ -2331,6 +2404,9 @@ export const makeWorldRenderer = <
       },
 
       releaseChunk: (entry: ChunkEntry<TGeometry>): void => {
+        for (const layer of entry.layers) {
+          if (layer.upload !== undefined) { regionState.uploads.delete(layer.upload) }
+        }
         for (const mesh of entry.meshes) {
           scene.remove(mesh)
         }
@@ -2345,6 +2421,7 @@ export const makeWorldRenderer = <
 
       releaseRegionLayers: (layers: ReadonlyArray<RenderedChunkLayer<TGeometry>>): void => {
         for (const layer of layers) {
+          if (layer.upload !== undefined) { regionState.uploads.delete(layer.upload) }
           scene.remove(layer.mesh)
           layer.geometry.dispose()
         }
@@ -2389,7 +2466,7 @@ export const makeWorldRenderer = <
         const rendered = ops.buildNonEmptyChunkLayer(buffers, material, false)
         const bounds = ops.chunkLayerBounds(parts)
         rendered.mesh.visible = Boolean(bounds)
-        return [{ ...rendered, bounds }]
+        return [{ ...rendered, bounds, sources: parts }]
       },
 
       setChunks: (updates: ReadonlyArray<ChunkGeometryUpdate>): Effect.Effect<void> => {
@@ -2530,6 +2607,7 @@ export const makeWorldRenderer = <
             Ref.getAndSet(entities, new Map()),
           ]).pipe(
             Effect.map(([currentChunks, currentEntities]) => {
+              ops.disableUploadObservation()
               ops.disposeChunksAndEntities(currentChunks, currentEntities)
               for (const region of regionState.regions.values()) {
                 ops.releaseRegionLayers(region.layers)
@@ -2565,6 +2643,7 @@ export const makeWorldRenderer = <
           ops.renderFrame(chain)
           yield* Ref.update(framesRendered, (drawn) => drawn + FRAME_STEP)
         }),
+      enableUploadObservation: ops.enableUploadObservation,
       entityCount: Ref.get(entities).pipe(Effect.map((current) => current.size)),
       entityModelDiagnostics: Ref.get(entityModelDiagnostics),
       entitySnapshot: Ref.get(entities).pipe(
@@ -2572,6 +2651,7 @@ export const makeWorldRenderer = <
       ),
       framesRendered: Ref.get(framesRendered),
       postProcessingChain: Ref.get(postProcessingChain),
+      readChunkUpload: (key) => Ref.get(chunks).pipe(Effect.map((current) => chunkUploadSnapshot(current.get(key)))),
       removeChunk: (key) =>
         Ref.update(chunks, (current) => {
           const entry = current.get(key)

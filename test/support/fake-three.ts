@@ -85,6 +85,8 @@ export type RecordedAttribute = {
   readonly array: Float32Array | Uint8Array | Uint32Array
   readonly itemSize: number
   readonly normalized: boolean
+  readonly onUpload?: (callback: () => void) => void
+  readonly upload?: () => void
   needsUpdate?: boolean
 }
 
@@ -420,7 +422,12 @@ export const makeFakeThree = (): FakeThree => {
       itemSize: number,
       normalized: boolean,
     ) {
+      let callback: (() => void) | undefined = undefined
       const self: RecordedAttribute = { array, itemSize, normalized }
+      Object.defineProperties(self, {
+        onUpload: { value: (next: () => void) => { callback = next } },
+        upload: { value: () => callback?.() },
+      })
       return self
     }
   } as unknown as new (
