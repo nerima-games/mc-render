@@ -53,8 +53,8 @@ import { CHUNK_SIZE, meshChunk } from '@nerima-games/mc-meshing'
 import { type ChunkGeometryUpdate, type ChunkKey, type WorldRenderer } from './world-renderer.js'
 import { Effect, Ref, Result, Schema, Semaphore } from 'effect'
 import { type LightQueueUnderflowError, chunkKeyOf as worldgenChunkKeyOf } from '@nerima-games/mc-worldgen'
-import { enableChunkUpload, readChunkUpload } from './chunk-upload-observation.js'
 import type { ChunkMeshingWorkerFailure } from './chunk-meshing-worker.js'
+import type { ChunkUploadSnapshot } from './chunk-upload-observation.js'
 import type { LodInputError } from '../domain/level-of-detail.js'
 import type { WorkerCount } from '../domain/worker-parallelism.js'
 import type { WorkerPoolFailure } from './worker-pool.js'
@@ -338,7 +338,7 @@ type ChunkRenderFault = Readonly<{
   readonly occurrences: number
 }>
 
-export type ChunkUploadState = 'absent' | 'empty' | 'failed' | 'pending' | 'rebuilding' | 'meshed' | 'uploaded' | 'unobservable'
+export type ChunkUploadState = 'absent' | 'empty' | 'failed' | 'pending' | 'meshed' | 'uploaded' | 'unobservable'
 
 export type ChunkUploadObservation = Readonly<{ readonly state: ChunkUploadState; readonly visible: boolean }>
 
@@ -351,7 +351,7 @@ type ChunkRequestTracker = {
 }
 
 const makeChunkRequestTracker = (renderer: WorldRenderer, options: SyncOptions): ChunkRequestTracker => {
-  if (options.observeUploads === true) { enableChunkUpload(renderer) }
+  if (options.observeUploads === true) { renderer.enableUploadObservation?.() }
   const requests = new Map<ChunkKey, 'pending' | 'failed' | 'ready'>()
   return {
     applied: (updates) => { for (const update of updates) { requests.set(update.key, 'ready') } },
@@ -365,7 +365,7 @@ const makeChunkRequestTracker = (renderer: WorldRenderer, options: SyncOptions):
 const OBSERVATION_EMPTY_COUNT = 0
 
 const readyChunkObservation = (
-  snapshot: import('./chunk-upload-observation.js').ChunkUploadSnapshot | undefined,
+  snapshot: ChunkUploadSnapshot | undefined,
   visible: boolean,
 ): ChunkUploadObservation => {
   if (snapshot === undefined) { return { state: 'unobservable', visible: false } }
@@ -378,12 +378,12 @@ const readyChunkObservation = (
 
 const chunkObservation = (
   request: 'pending' | 'failed' | 'ready' | undefined,
-  snapshot: import('./chunk-upload-observation.js').ChunkUploadSnapshot | undefined,
+  snapshot: ChunkUploadSnapshot | undefined,
 ): ChunkUploadObservation => {
   const visible = snapshot?.parts.some((part) => part.visible) ?? false
   if (request === undefined) { return { state: 'absent', visible: false } }
   if (request === 'failed') { return { state: 'failed', visible } }
-  if (request === 'pending' && visible) { return { state: 'rebuilding', visible } }
+  if (request === 'pending' && snapshot !== undefined) { return readyChunkObservation(snapshot, visible) }
   if (request === 'pending') { return { state: 'pending', visible } }
   return readyChunkObservation(snapshot, visible)
 }
@@ -393,7 +393,7 @@ const observeChunkUpload = (
   tracker: ChunkRequestTracker,
   chunk: ChunkRef,
 ): Effect.Effect<ChunkUploadObservation> =>
-  Effect.map(readChunkUpload(renderer, chunkKeyOf(chunk)), (snapshot) =>
+  Effect.map(renderer.readChunkUpload?.(chunkKeyOf(chunk)) ?? Effect.succeed(undefined), (snapshot) =>
     chunkObservation(tracker.requests.get(chunkKeyOf(chunk)), snapshot))
 
 /** A renderer's exclusive connection to one ChunkStore dirty subscription. */
@@ -836,7 +836,8 @@ export const attachWorldRenderer = (
 ): Effect.Effect<WorldRendererAttachment> =>
   Effect.gen(function* () {
     const subscription = yield* store.subscribeDirty
-    const [isAttached, faultQueue] = yield* Effect.all([Ref.make(true), makeRenderFaultQueue()])
+    const isAttached = yield* Ref.make(true)
+    const faultQueue = yield* makeRenderFaultQueue()
     const mutex = yield* Semaphore.make(MUTEX_PERMITS)
     const tracker = makeChunkRequestTracker(renderer, options)
 

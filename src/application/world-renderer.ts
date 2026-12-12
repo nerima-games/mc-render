@@ -74,6 +74,7 @@ import {
   CHUNK_SHADER_UNIFORMS,
   chunkShaderSource,
 } from '../domain/chunk-shader.js'
+import { type ChunkUploadSnapshot, type UploadTracker, makeUploadTracker } from './chunk-upload-observation.js'
 import {
   DAY_SKY_COLOR,
   DEFAULT_DIMENSION,
@@ -143,7 +144,6 @@ import {
   type ThreeVector3,
   type ThreeWebGLRenderer,
 } from './three-surface.js'
-import { type UploadTracker, makeUploadTracker, registerChunkUploadReader } from './chunk-upload-observation.js'
 import { WATER_MATERIAL_SPEC, WATER_WRITES_DEPTH } from '../domain/water-surface.js'
 import { type WeatherFrameOptions, decodeWeatherFrameOptions } from '../domain/weather-rendering.js'
 import { type WeatherRenderer, makeWeatherRenderer } from './weather-renderer.js'
@@ -612,7 +612,7 @@ const regionUploadParts = <TGeometry>(entry: ChunkEntry<TGeometry>, source: Chun
   return layers.map(uploadPart)
 }
 
-const chunkUploadSnapshot = <TGeometry>(entry: ChunkEntry<TGeometry> | undefined) => {
+const chunkUploadSnapshot = <TGeometry>(entry: ChunkEntry<TGeometry> | undefined): ChunkUploadSnapshot | undefined => {
   if (entry === undefined) { return undefined }
   return {
     parts: [
@@ -991,6 +991,8 @@ export type WorldRendererEntityModelDiagnostic = Readonly<{
  * one somebody eventually adds a light to.
  */
 export type WorldRenderer = DrawPort & {
+  readonly enableUploadObservation?: () => void
+  readonly readChunkUpload?: (key: ChunkKey) => Effect.Effect<ChunkUploadSnapshot | undefined>
   /** Canvas weather runtime. Call once per simulation frame. */
   readonly weather: WeatherRenderer
   /** Apply a precomputed sky, sun and fog state without recreating GPU resources. */
@@ -2592,7 +2594,7 @@ export const makeWorldRenderer = <
     )
     yield* weather.resize(viewport)
 
-    return registerChunkUploadReader({
+    return {
       attachCameraObject: (object) => Effect.sync(() => { camera.add(object) }),
       attachSceneObject: (object) => Effect.sync(() => { scene.add(object) }),
       chunkKeys: Ref.get(chunks).pipe(Effect.map((current) => [...current.keys()])),
@@ -2641,6 +2643,7 @@ export const makeWorldRenderer = <
           ops.renderFrame(chain)
           yield* Ref.update(framesRendered, (drawn) => drawn + FRAME_STEP)
         }),
+      enableUploadObservation: ops.enableUploadObservation,
       entityCount: Ref.get(entities).pipe(Effect.map((current) => current.size)),
       entityModelDiagnostics: Ref.get(entityModelDiagnostics),
       entitySnapshot: Ref.get(entities).pipe(
@@ -2648,6 +2651,7 @@ export const makeWorldRenderer = <
       ),
       framesRendered: Ref.get(framesRendered),
       postProcessingChain: Ref.get(postProcessingChain),
+      readChunkUpload: (key) => Ref.get(chunks).pipe(Effect.map((current) => chunkUploadSnapshot(current.get(key)))),
       removeChunk: (key) =>
         Ref.update(chunks, (current) => {
           const entry = current.get(key)
@@ -2680,10 +2684,7 @@ export const makeWorldRenderer = <
       syncEntities: ops.entitySync.syncEntities,
       syncEntityFrame: ops.entitySync.syncEntityFrame,
       weather,
-    },
-      (key) => Ref.get(chunks).pipe(Effect.map((current) => chunkUploadSnapshot(current.get(key)))),
-      ops.enableUploadObservation,
-    )
+    }
   })
 }
 

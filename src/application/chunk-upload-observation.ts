@@ -1,5 +1,3 @@
-import type { ChunkKey, WorldRenderer } from './world-renderer.js'
-import { Effect } from 'effect'
 import type { ThreeDynamicBufferAttribute } from './three-surface.js'
 
 export type ChunkUploadPart = {
@@ -48,23 +46,3 @@ export const makeUploadTracker = (): UploadTracker => {
   }
 }
 
-const readers = new WeakMap<WorldRenderer, {
-  readonly read: (key: ChunkKey) => Effect.Effect<ChunkUploadSnapshot | undefined>
-  readonly enable: () => void
-}>()
-
-export const registerChunkUploadReader = (
-  renderer: WorldRenderer,
-  reader: (key: ChunkKey) => Effect.Effect<ChunkUploadSnapshot | undefined>,
-  enable: () => void,
-): WorldRenderer => {
-  readers.set(renderer, { enable, read: reader })
-  return renderer
-}
-
-export const enableChunkUpload = (renderer: WorldRenderer): void => { readers.get(renderer)?.enable() }
-
-export const readChunkUpload = (
-  renderer: WorldRenderer,
-  key: ChunkKey,
-): Effect.Effect<ChunkUploadSnapshot | undefined> => readers.get(renderer)?.read(key) ?? Effect.succeed(undefined)

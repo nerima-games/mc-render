@@ -1,8 +1,10 @@
 import { describe, expect, it } from '@effect/vitest'
 import { Effect, Ref } from 'effect'
 import * as FastCheck from 'fast-check'
-import { enableChunkUpload, makeUploadTracker, readChunkUpload } from '../src/application/chunk-upload-observation'
-import { makeWorldRenderer } from '../src/application/world-renderer'
+import { vi } from 'vitest'
+import { makeUploadTracker } from '../src/application/chunk-upload-observation'
+import { makeProductionWorldRenderer, makeWorldRenderer } from '../src/application/world-renderer'
+import { makeProductionWorldRenderer as makeBrowserProductionWorldRenderer } from '../src/application/world-renderer-production'
 import { attachWorldRenderer, type DirtyBatch } from '../src/application/world-sync'
 import { FAKE_CANVAS, makeFakeThree } from './support/fake-three'
 import { blockId, chunkCoord, position } from './support/kernel-brands'
@@ -66,7 +68,7 @@ describe('chunk upload observation', () => {
     yield* renderer.dispose
   }))
 
-  it.effect('tracks upload, rebuilding, region replacement and removal', () => Effect.gen(function* () {
+  it.effect('tracks upload, deferred remeshing, region replacement and removal', () => Effect.gen(function* () {
     const three = makeFakeThree()
     const renderer = yield* makeWorldRenderer(three, FAKE_CANVAS, { width: 640, height: 480 })
     const first = chunkCoord(0, 0)
@@ -94,7 +96,7 @@ describe('chunk upload observation', () => {
     expect((yield* attachment.observeChunk(first)).state).toBe('uploaded')
     defer = true
     yield* attachment.update
-    expect((yield* attachment.observeChunk(first)).state).toBe('rebuilding')
+    expect((yield* attachment.observeChunk(first)).state).toBe('uploaded')
     defer = false
     yield* attachment.update
     expect((yield* attachment.observeChunk(neighbour)).state).toBe('meshed')
@@ -107,15 +109,15 @@ describe('chunk upload observation', () => {
     yield* renderer.dispose
   }))
 
-  it.effect('keeps old or unavailable renderer observations unobservable', () => Effect.gen(function* () {
+  it.effect('keeps geometry created before observation unobservable and preserves observation on spread', () => Effect.gen(function* () {
     const three = makeFakeThree()
     const renderer = yield* makeWorldRenderer(three, FAKE_CANVAS, { width: 640, height: 480 })
     const chunk = chunkCoord(0, 0)
     yield* renderer.setChunk(chunkKeyOf(chunk), buildChunkGeometry([quad]))
-    expect((yield* readChunkUpload(renderer, chunkKeyOf(chunk)))?.parts[0]?.state).toBe('unobservable')
-    enableChunkUpload(renderer)
-    enableChunkUpload(renderer)
-    expect((yield* readChunkUpload(renderer, chunkKeyOf(chunk)))?.parts[0]?.state).toBe('unobservable')
+    expect((yield* renderer.readChunkUpload!(chunkKeyOf(chunk)))?.parts[0]?.state).toBe('unobservable')
+    renderer.enableUploadObservation?.()
+    renderer.enableUploadObservation?.()
+    expect((yield* renderer.readChunkUpload!(chunkKeyOf(chunk)))?.parts[0]?.state).toBe('unobservable')
     const wrapper = { ...renderer }
     const attachment = yield* attachWorldRenderer(wrapper, {
       subscribeDirty: Effect.succeed({
@@ -124,8 +126,128 @@ describe('chunk upload observation', () => {
       }),
     }, () => Effect.succeed([quad]), { observeUploads: true })
     yield* attachment.update
-    expect((yield* attachment.observeChunk(chunk)).state).toBe('unobservable')
+    expect((yield* attachment.observeChunk(chunk)).state).toBe('meshed')
+    three.geometries().filter((geometry) => !geometry.disposed()).forEach((geometry) => geometry.index()?.upload?.())
+    expect((yield* attachment.observeChunk(chunk)).state).toBe('uploaded')
     yield* attachment.detach
+    yield* renderer.dispose
+  }))
+
+  for (const factory of [
+    (three: ReturnType<typeof makeFakeThree>) => makeProductionWorldRenderer(three, FAKE_CANVAS, { width: 640, height: 480 }, { isTexture: true }, { particles: { capacity: 1 } }),
+    (three: ReturnType<typeof makeFakeThree>) => makeBrowserProductionWorldRenderer(three, FAKE_CANVAS, { width: 640, height: 480 }, { isTexture: true }, { particles: { capacity: 1 } }),
+  ]) {
+    it.effect('observes uploads through a production renderer composition', () => Effect.gen(function* () {
+      const three = makeFakeThree()
+      const renderer = yield* factory(three)
+      const chunk = chunkCoord(0, 0)
+      const attachment = yield* attachWorldRenderer(renderer, {
+        subscribeDirty: Effect.succeed({ drain: Effect.succeed({ changed: [chunk], removed: [] }), unsubscribe: Effect.void }),
+      }, () => Effect.succeed([quad]), { observeUploads: true })
+      yield* attachment.update
+      expect((yield* attachment.observeChunk(chunk)).state).toBe('meshed')
+      three.geometries().filter((geometry) => !geometry.disposed()).forEach((geometry) => geometry.index()?.upload?.())
+      expect((yield* attachment.observeChunk(chunk)).state).toBe('uploaded')
+      yield* attachment.detach
+      yield* renderer.dispose
+    }))
+  }
+
+  it.effect('aggregates component states and visibility, including failed remeshing', () => Effect.gen(function* () {
+    const renderer = yield* makeWorldRenderer(makeFakeThree(), FAKE_CANVAS, { width: 640, height: 480 })
+    const chunk = chunkCoord(0, 0)
+    let parts: Array<{ state: 'meshed' | 'uploaded' | 'unobservable'; visible: boolean }> = []
+    let fail = false
+    const attachment = yield* attachWorldRenderer({ ...renderer, readChunkUpload: () => Effect.sync(() => ({ parts })) }, {
+      subscribeDirty: Effect.succeed({ drain: Effect.succeed({ changed: [chunk], removed: [] }), unsubscribe: Effect.void }),
+    }, () => {
+      if (fail) { return Effect.fail({ _tag: 'BlockTextureLookupError', blockName: 'missing', reason: 'unknown-block', role: 'top' } as const) }
+      return Effect.succeed([quad])
+    }, { observeUploads: true })
+    yield* attachment.update
+    for (const first of ['meshed', 'uploaded', 'unobservable'] as const) {
+      for (const second of ['meshed', 'uploaded', 'unobservable'] as const) {
+        for (const visible of [false, true]) {
+          parts = [{ state: first, visible }, { state: second, visible: false }]
+          let state = 'uploaded'
+          if (first === 'unobservable' || second === 'unobservable') { state = 'unobservable' }
+          if (first === 'meshed' || second === 'meshed') { state = 'meshed' }
+          expect(yield* attachment.observeChunk(chunk)).toEqual({ state, visible })
+        }
+      }
+    }
+    fail = true
+    parts = [{ state: 'uploaded', visible: true }]
+    yield* attachment.update
+    expect(yield* attachment.observeChunk(chunk)).toEqual({ state: 'failed', visible: true })
+    yield* attachment.detach
+    yield* renderer.dispose
+  }))
+
+  it.effect('reports unobservable when a renderer cannot provide a snapshot', () => Effect.gen(function* () {
+    const renderer = yield* makeWorldRenderer(makeFakeThree(), FAKE_CANVAS, { width: 640, height: 480 })
+    const { readChunkUpload: _readChunkUpload, enableUploadObservation: _enableUploadObservation, ...withoutObservation } = renderer
+    const chunk = chunkCoord(0, 0)
+    for (const connection of [withoutObservation, { ...renderer, readChunkUpload: () => Effect.succeed(undefined) }]) {
+      const attachment = yield* attachWorldRenderer(connection, {
+        subscribeDirty: Effect.succeed({ drain: Effect.succeed({ changed: [chunk], removed: [] }), unsubscribe: Effect.void }),
+      }, () => Effect.succeed([quad]), { observeUploads: true })
+      yield* attachment.update
+      expect(yield* attachment.observeChunk(chunk)).toEqual({ state: 'unobservable', visible: false })
+      yield* attachment.detach
+    }
+    yield* renderer.dispose
+  }))
+
+  it.effect('tracks each actual region and transparent part for its own column', () => Effect.gen(function* () {
+    const three = makeFakeThree()
+    const renderer = yield* makeWorldRenderer(three, FAKE_CANVAS, { width: 640, height: 480 })
+    const first = chunkCoord(0, 0)
+    const second = chunkCoord(1, 0)
+    const attachment = yield* attachWorldRenderer(renderer, {
+      subscribeDirty: Effect.succeed({ drain: Effect.succeed({ changed: [first, second], removed: [] }), unsubscribe: Effect.void }),
+    }, () => Effect.succeed([quad]), { observeUploads: true })
+    yield* attachment.update
+    yield* renderer.setChunks([
+      { key: chunkKeyOf(first), buffers: buildChunkGeometry([quad]), transparentSolidBuffers: buildChunkGeometry([quad]) },
+      { key: chunkKeyOf(second), buffers: buildChunkGeometry([]), cutoutBuffers: buildChunkGeometry([quad]) },
+    ])
+    yield* renderer.draw({ position: position(0, 3, 8), rotation: { order: 'YXZ', x: 0, y: Math.PI, z: 0 }, sourceCapturedAtSecs: undefined })
+    expect((yield* renderer.readChunkUpload!(chunkKeyOf(first)))?.parts.every((part) => !part.visible)).toBe(true)
+    yield* renderer.draw({ position: position(0, 3, 8), rotation: { order: 'YXZ', x: 0, y: 0, z: 0 }, sourceCapturedAtSecs: undefined })
+    const firstParts = (yield* renderer.readChunkUpload!(chunkKeyOf(first)))!.parts
+    const secondParts = (yield* renderer.readChunkUpload!(chunkKeyOf(second)))!.parts
+    expect(firstParts).toHaveLength(2)
+    expect(secondParts).toHaveLength(1)
+    expect(firstParts.some((part) => part.visible)).toBe(true)
+    const live = three.geometries().filter((geometry) => !geometry.disposed() && geometry.index() !== undefined)
+    expect(live).toHaveLength(3)
+    live[0]?.index()?.upload?.()
+    expect((yield* attachment.observeChunk(first)).state).toBe('meshed')
+    live.forEach((geometry) => geometry.index()?.upload?.())
+    expect((yield* attachment.observeChunk(first)).state).toBe('uploaded')
+    yield* attachment.detach
+    yield* renderer.dispose
+  }))
+
+  it.effect('forgets a released region tracker before context loss', () => Effect.gen(function* () {
+    const listeners = new Map<string, () => void>()
+    const canvas = { id: 'release-test', addEventListener: (name: string, callback: () => void) => { listeners.set(name, callback) }, removeEventListener: (name: string) => { listeners.delete(name) } }
+    const three = makeFakeThree()
+    const renderer = yield* makeWorldRenderer(three, canvas, { width: 640, height: 480 })
+    renderer.enableUploadObservation?.()
+    const chunk = chunkCoord(0, 0)
+    yield* renderer.setChunk(chunkKeyOf(chunk), buildChunkGeometry([quad]))
+    const oldIndex = three.geometries().find((geometry) => !geometry.disposed() && geometry.index() !== undefined)?.index()
+    expect(oldIndex).toBeDefined()
+    yield* renderer.removeChunk(chunkKeyOf(chunk))
+    const add = vi.spyOn(Set.prototype, 'add')
+    try {
+      listeners.get('webglcontextlost')?.()
+      expect(add.mock.calls.some(([value]) => value === oldIndex)).toBe(false)
+    } finally {
+      add.mockRestore()
+    }
     yield* renderer.dispose
   }))
 
@@ -135,14 +257,14 @@ describe('chunk upload observation', () => {
       renderDistance: RenderDistanceChunks(2),
     })
     const chunk = chunkCoord(0, 0)
-    enableChunkUpload(renderer)
+    renderer.enableUploadObservation?.()
     yield* renderer.setChunk(chunkKeyOf(chunk), buildChunkGeometry([quad]))
     yield* renderer.draw({
       position: position(128, 0, 0),
       rotation: { order: 'YXZ', x: 0, y: 0, z: 0 },
       sourceCapturedAtSecs: undefined,
     })
-    expect((yield* readChunkUpload(renderer, chunkKeyOf(chunk)))?.parts).toEqual([{ state: 'meshed', visible: false }])
+    expect((yield* renderer.readChunkUpload!(chunkKeyOf(chunk)))?.parts).toEqual([{ state: 'meshed', visible: false }])
     yield* renderer.dispose
   }))
 
@@ -150,10 +272,10 @@ describe('chunk upload observation', () => {
     const renderer = yield* makeWorldRenderer(makeFakeThree(), FAKE_CANVAS, { width: 640, height: 480 })
     const chunk = chunkCoord(0, 0)
     const buffers = { ...buildChunkGeometry([]) }
-    enableChunkUpload(renderer)
+    renderer.enableUploadObservation?.()
     yield* renderer.setChunk(chunkKeyOf(chunk), buffers)
     Object.assign(buffers, buildChunkGeometry([quad]))
-    expect((yield* readChunkUpload(renderer, chunkKeyOf(chunk)))?.parts).toEqual([{ state: 'meshed', visible: false }])
+    expect((yield* renderer.readChunkUpload!(chunkKeyOf(chunk)))?.parts).toEqual([{ state: 'meshed', visible: false }])
     yield* renderer.dispose
   }))
 
@@ -183,11 +305,11 @@ describe('chunk upload observation', () => {
     yield* renderer.draw(camera(4, 0))
     const [geometry] = three.geometries()
     geometry?.index()?.upload?.()
-    expect((yield* readChunkUpload(renderer, chunkKeyOf(chunk)))?.parts[0]?.state).toBe('uploaded')
+    expect((yield* renderer.readChunkUpload!(chunkKeyOf(chunk)))?.parts[0]?.state).toBe('uploaded')
     yield* renderer.draw(camera(-4, Math.PI))
-    expect((yield* readChunkUpload(renderer, chunkKeyOf(chunk)))?.parts[0]?.state).toBe('meshed')
+    expect((yield* renderer.readChunkUpload!(chunkKeyOf(chunk)))?.parts[0]?.state).toBe('meshed')
     geometry?.index()?.upload?.()
-    expect((yield* readChunkUpload(renderer, chunkKeyOf(chunk)))?.parts[0]?.state).toBe('uploaded')
+    expect((yield* renderer.readChunkUpload!(chunkKeyOf(chunk)))?.parts[0]?.state).toBe('uploaded')
     yield* attachment.detach
     yield* renderer.dispose
   }))
