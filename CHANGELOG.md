@@ -1,5 +1,17 @@
 # @nerima-games/mc-render
 
+## 0.16.0
+
+### Minor Changes
+
+- Add the action-level sets, `keyDisplayName`, and re-export of `planCrackStage`, `CrackStageIndex`, `CrackStagePlan`, `InteractionVisualInputError` from the root entry; reserve F1/F2/F3/F5 in `remap` with `key-reserved-by-game` for NEW assignments only, and note that settings already binding an F-key still decode.
+
+- Export `createPostProcessingFactory` from the `./browser` entry. A host that builds its own production renderer can pass the returned `PostProcessingRendererFactory` as `postProcessing` and read GPU timings through `onGpuTiming`.
+
+### Patch Changes
+
+- Combine opaque and cutout geometry in 2×2 chunk regions.
+
 ## 0.15.1
 
 ### Patch Changes
