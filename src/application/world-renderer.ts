@@ -3,7 +3,7 @@
  *
  * `domain/chunk-geometry.ts` is the pure half — quads to typed arrays, testable
  * in Node. This is the half that cannot be pure: it acquires a WebGL2 context,
- * owns the live `Scene`, `PerspectiveCamera` and per-chunk `Mesh` objects, and
+ * owns the live `Scene`, `PerspectiveCamera` and chunk and region `Mesh` objects, and
  * makes the one `renderer.render(scene, camera)` call that `render:draw` exists
  * to place in the frame.
  *
@@ -562,6 +562,8 @@ export type ChunkGeometryUpdate = {
 
 type ChunkLayerBuffers = ChunkGeometryBuffers & { readonly waterSurfaceFlags?: Float32Array }
 
+type Region<TGeometry> = { keys: Map<ChunkKey, number>; mask: number; layers: Array<RenderedChunkLayer<TGeometry>> }
+
 /** A chunk's live layer meshes, disposable geometries, and the bounds culling reads. */
 type ChunkEntry<TGeometry> = {
   readonly meshes: ReadonlyArray<ThreeMesh>
@@ -569,6 +571,26 @@ type ChunkEntry<TGeometry> = {
   readonly bounds: AxisAlignedBounds | undefined
   readonly transparentMesh: ThreeMesh | undefined
   readonly transparentSort: TransparentSortState | undefined
+  readonly update: ChunkGeometryUpdate
+  readonly regionKey: string | undefined
+  readonly region: Region<TGeometry> | undefined
+}
+
+const REGION_WIDTH = 2
+const REGION_FIRST_BIT = 1
+const MAX_INDEXABLE_VERTICES = 0x100000000
+
+const regionLocation = (key: ChunkKey): { bit: number; key: string } | undefined => {
+  const coord = decodeChunkKey(key)
+  if (coord === undefined) {
+    return undefined
+  }
+  const x = Math.floor(coord.cx / REGION_WIDTH)
+  const z = Math.floor(coord.cz / REGION_WIDTH)
+  return {
+    bit: REGION_FIRST_BIT << ((coord.cx - x * REGION_WIDTH) + REGION_WIDTH * (coord.cz - z * REGION_WIDTH)),
+    key: `${x},${z}`,
+  }
 }
 
 type TransparentSortCamera = {
@@ -1723,6 +1745,25 @@ export const makeWorldRenderer = <
   viewport: Viewport,
   options: WorldRendererOptions<TUsedMaterial, TEntityMaterial, TItemIconTexture> = {},
 ): Effect.Effect<WorldRenderer, Schema.SchemaError> => {
+  /**
+   * ONE shared material per render layer across every chunk, which is a draw-call decision and not a
+   * tidiness one. ts-minecraft
+   * `packages/rendering/infrastructure/meshing/chunk-mesh-geometry.ts:38`
+   * lists "Single shared MeshLambertMaterial (atlas texture) across ALL
+   * opaque chunks" first among its draw-call reduction techniques.
+   *
+   * `MeshBasicMaterial` and not Lambert, because Lambert needs a light and
+   * there is no light in this scene — adding one would mean choosing its
+   * colour, intensity and direction, and all three belong to the day/night
+   * cycle that `SKY_CLEAR_COLOR` already records as unowned. Unlit means the
+   * vertex colours ARE the shading, which is what makes the AO in
+   * `domain/chunk-geometry.ts` the only thing visible in the mesh.
+   *
+   * `domain/material-policy.ts`'s rule does not bite here and it is worth
+   * saying why: `requiresForceSinglePass` fires on shared + two-pass + (cutout or flat),
+   * and this material is shared but neither transparent nor a cutout. The
+   * water material, when it exists, is the one that will need the audit.
+   */
   const createChunkMaterials = () => {
     const opaque = options.material?.() ??
       new three.MeshBasicMaterial({
@@ -1746,6 +1787,7 @@ export const makeWorldRenderer = <
      */
     const createRendererSurface = (): {
       readonly renderer: ThreeWebGLRenderer
+      readonly materials: ReturnType<typeof createChunkMaterials>
       readonly scene: ThreeScene
       readonly camera: ThreePerspectiveCamera
       readonly postProcessing: PostProcessingRenderer | undefined
@@ -1774,32 +1816,11 @@ export const makeWorldRenderer = <
         settings.farPlane,
       )
       const postProcessing = options.postProcessing?.({ camera, renderer, scene, viewport })
-      return { ...settings, camera, postProcessing, renderer, scene }
+      return { ...settings, camera, materials: createChunkMaterials(), postProcessing, renderer, scene }
     }
 
-    const { fovDegrees, nearPlane, farPlane, weatherCapacity, initialAspect, renderer, scene, camera, postProcessing } =
+    const { fovDegrees, nearPlane, farPlane, weatherCapacity, initialAspect, renderer, scene, camera, postProcessing, materials } =
       createRendererSurface()
-
-    /**
-     * ONE shared material per render layer across every chunk, which is a draw-call decision and not a
-     * tidiness one. ts-minecraft
-     * `packages/rendering/infrastructure/meshing/chunk-mesh-geometry.ts:38`
-     * lists "Single shared MeshLambertMaterial (atlas texture) across ALL
-     * opaque chunks" first among its draw-call reduction techniques.
-     *
-     * `MeshBasicMaterial` and not Lambert, because Lambert needs a light and
-     * there is no light in this scene — adding one would mean choosing its
-     * colour, intensity and direction, and all three belong to the day/night
-     * cycle that `SKY_CLEAR_COLOR` already records as unowned. Unlit means the
-     * vertex colours ARE the shading, which is what makes the AO in
-     * `domain/chunk-geometry.ts` the only thing visible in the mesh.
-     *
-     * `domain/material-policy.ts`'s rule does not bite here and it is worth
-     * saying why: `requiresForceSinglePass` fires on shared + two-pass + (cutout or flat),
-     * and this material is shared but neither transparent nor a cutout. The
-     * water material, when it exists, is the one that will need the audit.
-     */
-    const materials = createChunkMaterials()
 
     const [chunks, viewportAspect, entities, entityModelDiagnostics, framesRendered, postProcessingChain, entityAnimationTimeSecs] = yield* Effect.all([
       Ref.make(new Map<ChunkKey, ChunkEntry<TGeometry>>()),
@@ -1810,6 +1831,10 @@ export const makeWorldRenderer = <
       Ref.make<ReadonlyArray<PostProcessingStep>>([]),
       Ref.make(INITIAL_ENTITY_ANIMATION_TIME_SECONDS),
     ])
+    const regionState: {
+      camera: MirroredCameraState | undefined
+      regions: Map<string, Region<TGeometry>>
+    } = { camera: undefined, regions: new Map() }
     const entityAssets: {
       readonly entityGeometries: Map<string, TGeometry>
       entityMaterial: TEntityMaterial | TMaterial | null
@@ -1915,11 +1940,14 @@ export const makeWorldRenderer = <
           update.waterBuffers,
         )
         // Three sorts chunk meshes back-to-front; the shared index sort interleaves their faces.
-        const layers: ReadonlyArray<ChunkLayerDefinition<TMaterial | TUsedMaterial>> = [
-          { buffers: update.buffers, material: materials.opaque, sortTransparent: false },
-          { buffers: update.cutoutBuffers, material: materials.cutout, sortTransparent: false },
-          { buffers: transparentBuffers, material: materials.transparent, sortTransparent: true },
-        ]
+        const layers: Array<ChunkLayerDefinition<TMaterial | TUsedMaterial>> = []
+        if (decodeChunkKey(update.key) === undefined) {
+          layers.push(
+            { buffers: update.buffers, material: materials.opaque, sortTransparent: false },
+            { buffers: update.cutoutBuffers, material: materials.cutout, sortTransparent: false },
+          )
+        }
+        layers.push({ buffers: transparentBuffers, material: materials.transparent, sortTransparent: true })
         const renderedLayers = layers.flatMap((layer) => {
           const rendered = ops.buildChunkLayer(layer)
           if (rendered === undefined) {
@@ -1933,11 +1961,14 @@ export const makeWorldRenderer = <
           undefined,
         )
         return {
-          bounds,
+          bounds: combineBounds(bounds, ops.chunkLayerBounds([update.buffers, update.cutoutBuffers])),
           geometries: renderedLayers.map(({ geometry }) => geometry),
           meshes: renderedLayers.map(({ mesh }) => mesh),
+          region: regionState.regions.get(regionLocation(update.key)?.key ?? ''),
+          regionKey: regionLocation(update.key)?.key,
           transparentMesh: transparentLayer?.mesh,
           transparentSort: transparentLayer?.transparentSort,
+          update,
         }
       },
 
@@ -1948,20 +1979,7 @@ export const makeWorldRenderer = <
         if (buffers === undefined || buffers.indexCount === EMPTY_INDEX_COUNT) {
           return undefined
         }
-        const sortState = createTransparentSortState(
-          buffers,
-          sortTransparent,
-          (indices) => new three.BufferAttribute(indices, INDEX_ITEM_SIZE, false),
-        )
-        const geometry = ops.buildGeometry(buffers, sortState?.indexAttribute)
-        const { bounds, mesh } = addChunkMesh(
-          geometry,
-          material,
-          buffers.positions,
-          (layerGeometry, layerMaterial) => new three.Mesh(layerGeometry, layerMaterial),
-          scene,
-        )
-        return { bounds, geometry, mesh, transparentSort: sortStateForBounds(sortState, bounds) }
+        return ops.buildNonEmptyChunkLayer(buffers, material, sortTransparent)
       },
 
       buildEntity: (entity: RenderEntity, visual: EntityVisualPlan): EntityEntry => {
@@ -2056,6 +2074,35 @@ export const makeWorldRenderer = <
         entityAssets.itemIconGeometries.set(key, geometry)
         return geometry
       },
+
+      buildNonEmptyChunkLayer: (
+        buffers: ChunkLayerBuffers,
+        material: TMaterial | TUsedMaterial,
+        sortTransparent: boolean,
+      ): RenderedChunkLayer<TGeometry> => {
+        const sortState = createTransparentSortState(
+          buffers,
+          sortTransparent,
+          (indices) => new three.BufferAttribute(indices, INDEX_ITEM_SIZE, false),
+        )
+        const geometry = ops.buildGeometry(buffers, sortState?.indexAttribute)
+        const { bounds, mesh } = addChunkMesh(
+          geometry,
+          material,
+          buffers.positions,
+          (layerGeometry, layerMaterial) => new three.Mesh(layerGeometry, layerMaterial),
+          scene,
+        )
+        return { bounds, geometry, mesh, transparentSort: sortStateForBounds(sortState, bounds) }
+      },
+
+      chunkLayerBounds: (parts: ReadonlyArray<ChunkGeometryBuffers | undefined>): AxisAlignedBounds | undefined =>
+        parts.reduce<AxisAlignedBounds | undefined>((bounds, part) => {
+          if (part === undefined || part.indexCount === EMPTY_INDEX_COUNT) {
+            return bounds
+          }
+          return combineBounds(bounds, boundsFromPositions(part.positions))
+        }, undefined),
 
       createItemIconGeometry: (bounds: TileUvBounds): TGeometry => {
         const buffers = itemIconBuffers(bounds)
@@ -2214,6 +2261,47 @@ export const makeWorldRenderer = <
         return entityAssets.itemIconMaterial
       },
 
+      markRegionDirty: (key: ChunkKey, dirty: Map<string, Region<TGeometry>>): void => {
+        const location = regionLocation(key)
+        if (location !== undefined) {
+          let region = regionState.regions.get(location.key)
+          if (region === undefined) {
+            region = { keys: new Map(), layers: [], mask: EMPTY_INDEX_COUNT }
+            regionState.regions.set(location.key, region)
+          }
+          region.keys.set(key, location.bit)
+          dirty.set(location.key, region)
+        }
+      },
+
+      rebuildDirtyRegions: (keys: ReadonlyMap<string, Region<TGeometry>>, current: ReadonlyMap<ChunkKey, ChunkEntry<TGeometry>>): void => {
+        for (const [key, region] of keys) {
+          ops.rebuildRegion(key, region, current, ops.regionMask(region, regionState.camera))
+        }
+      },
+
+      rebuildRegion: (key: string, region: Region<TGeometry>, current: ReadonlyMap<ChunkKey, ChunkEntry<TGeometry>>, mask: number): void => {
+        const entries = [...region.keys].flatMap(([chunkKey, bit]) => {
+          const entry = current.get(chunkKey)
+          if (entry === undefined || (mask & bit) === EMPTY_INDEX_COUNT) {
+            return []
+          }
+          return [entry]
+        })
+        const layers = [
+          ...ops.splitRegionBuffers(entries.map((entry) => entry.update.buffers))
+            .flatMap((parts) => ops.renderRegionLayer(parts, materials.opaque)),
+          ...ops.splitRegionBuffers(entries.map((entry) => entry.update.cutoutBuffers))
+            .flatMap((parts) => ops.renderRegionLayer(parts, materials.cutout)),
+        ]
+        ops.releaseRegionLayers(region.layers)
+        region.layers = layers
+        region.mask = mask
+        if (region.keys.size === EMPTY_INDEX_COUNT) {
+          regionState.regions.delete(key)
+        }
+      },
+
       reconcileEntity: (context: ReconcileContext, id: string, entity: RenderEntity, visual: EntityVisualPlan): void => {
         const { current, next } = context
         const previous = current.get(id)
@@ -2225,6 +2313,21 @@ export const makeWorldRenderer = <
           ops.releaseEntity(previous)
         }
         next.set(id, ops.buildEntity(entity, visual))
+      },
+
+      regionMask: (region: Region<TGeometry>, mirrored: MirroredCameraState | undefined): number => {
+        let mask = EMPTY_INDEX_COUNT
+        for (const [key, bit] of region.keys) {
+          if (mirrored === undefined) {
+            mask |= bit
+          } else {
+            const visible = distanceVisibility(key, mirrored.position, options.renderDistance)
+            if (Result.isSuccess(visible) && visible.success) {
+              mask |= bit
+            }
+          }
+        }
+        return mask
       },
 
       releaseChunk: (entry: ChunkEntry<TGeometry>): void => {
@@ -2240,6 +2343,13 @@ export const makeWorldRenderer = <
         for (const part of entry.parts) {scene.remove(part.mesh)}
       },
 
+      releaseRegionLayers: (layers: ReadonlyArray<RenderedChunkLayer<TGeometry>>): void => {
+        for (const layer of layers) {
+          scene.remove(layer.mesh)
+          layer.geometry.dispose()
+        }
+      },
+
       releaseStaleEntities: (
         current: ReadonlyMap<string, EntityEntry>,
         desired: ReadonlyMap<string, PlannedEntity>,
@@ -2251,6 +2361,18 @@ export const makeWorldRenderer = <
         }
       },
 
+      removeFromRegion: (
+        key: ChunkKey,
+        regionKey: string | undefined,
+        region: Region<TGeometry> | undefined,
+        current: ReadonlyMap<ChunkKey, ChunkEntry<TGeometry>>,
+      ): void => {
+        if (regionKey !== undefined && region !== undefined) {
+          region.keys.delete(key)
+          ops.rebuildRegion(regionKey, region, current, ops.regionMask(region, regionState.camera))
+        }
+      },
+
       renderFrame: (chain: ReadonlyArray<PostProcessingStep>): void => {
         if (postProcessing) {
           postProcessing.render(chain)
@@ -2259,15 +2381,29 @@ export const makeWorldRenderer = <
         }
       },
 
+      renderRegionLayer: (
+        parts: ReadonlyArray<ChunkGeometryBuffers>,
+        material: TMaterial | TUsedMaterial,
+      ): Array<RenderedChunkLayer<TGeometry>> => {
+        const buffers = combineChunkGeometry(...parts)
+        const rendered = ops.buildNonEmptyChunkLayer(buffers, material, false)
+        const bounds = ops.chunkLayerBounds(parts)
+        rendered.mesh.visible = Boolean(bounds)
+        return [{ ...rendered, bounds }]
+      },
+
       setChunks: (updates: ReadonlyArray<ChunkGeometryUpdate>): Effect.Effect<void> => {
         if (updates.length === EMPTY_UPDATE_COUNT) {
           return Effect.void
         }
         return Ref.update(chunks, (current) => {
           const next = new Map(current)
+          const dirty = new Map<string, Region<TGeometry>>()
           for (const update of updates) {
+            ops.markRegionDirty(update.key, dirty)
             ops.applyChunkUpdate(next, update)
           }
+          ops.rebuildDirtyRegions(dirty, next)
           return next
         })
       },
@@ -2287,6 +2423,20 @@ export const makeWorldRenderer = <
           })
         }),
 
+      splitRegionBuffers: (parts: ReadonlyArray<ChunkGeometryBuffers | undefined>): Array<Array<ChunkGeometryBuffers>> =>
+        parts.reduce<Array<Array<ChunkGeometryBuffers>>>((groups, part) => {
+          if (part !== undefined && part.indexCount !== EMPTY_INDEX_COUNT) {
+            let group = groups.at(-INDEX_ITEM_SIZE)
+            const count = group?.reduce((sum, item) => sum + item.vertexCount, EMPTY_INDEX_COUNT) ?? EMPTY_INDEX_COUNT
+            if (group === undefined || count + part.vertexCount > MAX_INDEXABLE_VERTICES) {
+              group = []
+              groups.push(group)
+            }
+            group.push(part)
+          }
+          return groups
+        }, []),
+
       updateChunkVisibility: (
         currentChunks: ReadonlyMap<ChunkKey, ChunkEntry<TGeometry>>,
         frustum: ReturnType<typeof preparePerspectiveFrustum>,
@@ -2303,6 +2453,7 @@ export const makeWorldRenderer = <
             mesh.visible = visible
           }
         }
+        ops.updateRegionVisibility(currentChunks, frustum, mirrored)
         return Result.succeed(undefined)
       },
 
@@ -2318,6 +2469,23 @@ export const makeWorldRenderer = <
           ops.applyEntityPartTransform(part.mesh, visual, plan, entity)
         }
         return { ...entry, entity, visual }
+      },
+
+      updateRegionVisibility: (
+        current: ReadonlyMap<ChunkKey, ChunkEntry<TGeometry>>,
+        frustum: ReturnType<typeof preparePerspectiveFrustum>,
+        mirrored: MirroredCameraState,
+      ): void => {
+        for (const [key, region] of regionState.regions) {
+          const mask = ops.regionMask(region, mirrored)
+          if (mask !== region.mask) {
+            ops.rebuildRegion(key, region, current, mask)
+          }
+          for (const layer of region.layers) {
+            layer.mesh.visible = isBoundsVisible(layer.bounds, frustum)
+          }
+        }
+        regionState.camera = mirrored
       },
 
       updateTransparentSort: (
@@ -2363,6 +2531,10 @@ export const makeWorldRenderer = <
           ]).pipe(
             Effect.map(([currentChunks, currentEntities]) => {
               ops.disposeChunksAndEntities(currentChunks, currentEntities)
+              for (const region of regionState.regions.values()) {
+                ops.releaseRegionLayers(region.layers)
+              }
+              regionState.regions.clear()
               ops.disposeSharedMaterials()
             }),
           ),
@@ -2409,6 +2581,7 @@ export const makeWorldRenderer = <
           ops.releaseChunk(entry)
           const next = new Map(current)
           next.delete(key)
+          ops.removeFromRegion(key, entry.regionKey, entry.region, next)
           return next
         }),
       resize: (width, height) =>
