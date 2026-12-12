@@ -1,12 +1,12 @@
 import { describe, expect, it } from '@effect/vitest'
 import { Effect, Ref } from 'effect'
 import * as FastCheck from 'fast-check'
-import { makeUploadTracker, readChunkUpload } from '../src/application/chunk-upload-observation'
+import { enableChunkUpload, makeUploadTracker, readChunkUpload } from '../src/application/chunk-upload-observation'
 import { makeWorldRenderer } from '../src/application/world-renderer'
 import { attachWorldRenderer, type DirtyBatch } from '../src/application/world-sync'
 import { FAKE_CANVAS, makeFakeThree } from './support/fake-three'
 import { blockId, chunkCoord, position } from './support/kernel-brands'
-import { chunkKeyOf } from '@nerima-games/mc-kernel'
+import { RenderDistanceChunks, chunkKeyOf } from '@nerima-games/mc-kernel'
 import { buildChunkGeometry, type MeshQuad } from '../src/domain/chunk-geometry'
 
 const quad: MeshQuad = {
@@ -15,6 +15,14 @@ const quad: MeshQuad = {
 }
 
 describe('chunk upload observation', () => {
+  it('keeps an unavailable attribute unobservable after invalidation', () => {
+    const tracker = makeUploadTracker()
+    const attribute = { needsUpdate: false }
+    tracker.watch(attribute)
+    tracker.invalidate(attribute)
+    expect(tracker.state()).toBe('unobservable')
+  })
+
   it('requires every observed attribute to be uploaded', () => {
     FastCheck.assert(FastCheck.property(
       FastCheck.array(FastCheck.boolean(), { minLength: 1, maxLength: 12 }),
@@ -96,6 +104,56 @@ describe('chunk upload observation', () => {
     expect((yield* attachment.observeChunk(first)).state).toBe('absent')
     expect((yield* attachment.observeChunk(neighbour)).state).toBe('meshed')
     yield* attachment.detach
+    yield* renderer.dispose
+  }))
+
+  it.effect('keeps old or unavailable renderer observations unobservable', () => Effect.gen(function* () {
+    const three = makeFakeThree()
+    const renderer = yield* makeWorldRenderer(three, FAKE_CANVAS, { width: 640, height: 480 })
+    const chunk = chunkCoord(0, 0)
+    yield* renderer.setChunk(chunkKeyOf(chunk), buildChunkGeometry([quad]))
+    expect((yield* readChunkUpload(renderer, chunkKeyOf(chunk)))?.parts[0]?.state).toBe('unobservable')
+    enableChunkUpload(renderer)
+    enableChunkUpload(renderer)
+    expect((yield* readChunkUpload(renderer, chunkKeyOf(chunk)))?.parts[0]?.state).toBe('unobservable')
+    const wrapper = { ...renderer }
+    const attachment = yield* attachWorldRenderer(wrapper, {
+      subscribeDirty: Effect.succeed({
+        drain: Effect.succeed({ changed: [chunk], removed: [] }),
+        unsubscribe: Effect.void,
+      }),
+    }, () => Effect.succeed([quad]), { observeUploads: true })
+    yield* attachment.update
+    expect((yield* attachment.observeChunk(chunk)).state).toBe('unobservable')
+    yield* attachment.detach
+    yield* renderer.dispose
+  }))
+
+  it.effect('keeps a distance-culled region meshed until it is rebuilt', () => Effect.gen(function* () {
+    const three = makeFakeThree()
+    const renderer = yield* makeWorldRenderer(three, FAKE_CANVAS, { width: 640, height: 480 }, {
+      renderDistance: RenderDistanceChunks(2),
+    })
+    const chunk = chunkCoord(0, 0)
+    enableChunkUpload(renderer)
+    yield* renderer.setChunk(chunkKeyOf(chunk), buildChunkGeometry([quad]))
+    yield* renderer.draw({
+      position: position(128, 0, 0),
+      rotation: { order: 'YXZ', x: 0, y: 0, z: 0 },
+      sourceCapturedAtSecs: undefined,
+    })
+    expect((yield* readChunkUpload(renderer, chunkKeyOf(chunk)))?.parts).toEqual([{ state: 'meshed', visible: false }])
+    yield* renderer.dispose
+  }))
+
+  it.effect('reports a newly populated buffer as meshed until its region is rebuilt', () => Effect.gen(function* () {
+    const renderer = yield* makeWorldRenderer(makeFakeThree(), FAKE_CANVAS, { width: 640, height: 480 })
+    const chunk = chunkCoord(0, 0)
+    const buffers = { ...buildChunkGeometry([]) }
+    enableChunkUpload(renderer)
+    yield* renderer.setChunk(chunkKeyOf(chunk), buffers)
+    Object.assign(buffers, buildChunkGeometry([quad]))
+    expect((yield* readChunkUpload(renderer, chunkKeyOf(chunk)))?.parts).toEqual([{ state: 'meshed', visible: false }])
     yield* renderer.dispose
   }))
 
