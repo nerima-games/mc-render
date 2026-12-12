@@ -594,6 +594,22 @@ describe('acquiring the renderer', () => {
     }),
   )
 
+  it.effect('keeps valid region bounds when another column has non-finite positions', () =>
+    Effect.gen(function* () {
+      const three = makeFakeThree()
+      const renderer = yield* makeWorldRenderer(three, FAKE_CANVAS, VIEWPORT)
+      const valid = buildChunkGeometry([quad({ lz: -10 })])
+      const invalid = { ...valid, positions: Float32Array.from(valid.positions, () => Number.NaN) }
+      yield* renderer.setChunks([
+        { key: chunkKeyOf(chunkCoord(0, 0)), buffers: valid },
+        { key: chunkKeyOf(chunkCoord(1, 0)), buffers: invalid },
+      ])
+      yield* renderer.draw(mirroredCameraState(poseAt(0, 0, 0, 0, 0)))
+      expect(three.meshes().map(({ visible }) => visible)).toStrictEqual([true])
+      yield* renderer.dispose
+    }),
+  )
+
   it.effect('preserves layer material overrides and fallbacks for every optional factory combination', () =>
     Effect.sync(() => {
       FastCheck.assert(
@@ -650,6 +666,53 @@ describe('acquiring the renderer', () => {
 })
 
 describe('chunk geometry in the scene', () => {
+  it.effect('replaces and removes non-coordinate keys without a render distance', () =>
+    Effect.sync(() => {
+      FastCheck.assert(FastCheck.property(
+        FastCheck.constantFrom('not-a-chunk-key', '1,not-a-number', '1,2,3'),
+        (key) => {
+          const three = makeFakeThree()
+          const renderer = Effect.runSync(makeWorldRenderer(three, FAKE_CANVAS, VIEWPORT))
+          const first = buildChunkGeometry([quad()])
+          const replacement = buildChunkGeometry([quad({ ao: 2 })])
+          Effect.runSync(setChunkWithRuntimeKey(renderer, key, first))
+          const oldGeometry = requiredTestValue(three.geometries()[0])
+          Effect.runSync(setChunkWithRuntimeKey(renderer, key, replacement))
+          expect(oldGeometry.disposed()).toBe(true)
+          expect(three.scene().members()).toHaveLength(1)
+          expect(three.geometries()[1]?.attributes.get('color')?.array).toStrictEqual(replacement.colors)
+          Effect.runSync(Function.prototype.apply.call(renderer.removeChunk, renderer, [key]))
+          expect(three.scene().members()).toHaveLength(0)
+          expect(three.geometries().every((geometry) => geometry.disposed())).toBe(true)
+          Effect.runSync(setChunkWithRuntimeKey(renderer, key, first))
+          Effect.runSync(renderer.dispose)
+          expect(three.geometries().every((geometry) => geometry.disposed())).toBe(true)
+        },
+      ), { seed: 0x231, numRuns: 30 })
+    }),
+  )
+
+  it.effect('splits a region when the reported vertex count exceeds index capacity', () =>
+    Effect.sync(() => {
+      const three = makeFakeThree()
+      const renderer = Effect.runSync(makeWorldRenderer(three, FAKE_CANVAS, VIEWPORT))
+      const buffers = buildChunkGeometry([quad()])
+      let reads = 0
+      const oversized = { ...buffers, get vertexCount() {
+        reads += 1
+        if (reads === 1) { return 0x100000000 }
+        return buffers.vertexCount
+      } }
+      Effect.runSync(renderer.setChunks([
+        { key: chunkKeyOf(chunkCoord(0, 0)), buffers },
+        { key: chunkKeyOf(chunkCoord(1, 0)), buffers: oversized },
+      ]))
+      expect(three.scene().members()).toHaveLength(2)
+      expect(three.geometries().map((geometry) => geometry.index()?.array.length)).toStrictEqual([6, 6])
+      Effect.runSync(renderer.dispose)
+    }),
+  )
+
   it.effect('setChunks commits a batch while preserving replacement semantics', () =>
     Effect.gen(function* () {
       const three = makeFakeThree()
