@@ -385,9 +385,9 @@ describe('syncWorld', () => {
       expect(report.meshed).toBe(1)
       expect(three.meshes()).toHaveLength(3)
       expect(three.meshes().map(({ material }) => material)).toStrictEqual([
+        materials.transparent,
         materials.opaque,
         materials.cutout,
-        materials.transparent,
       ])
       const tileIndicesFor = (material: (typeof materials)[keyof typeof materials]): ReadonlyArray<number> => {
         const meshForLayer = three.meshes().find((candidateMesh) => candidateMesh.material === material)
@@ -405,7 +405,7 @@ describe('syncWorld', () => {
       for (const blockName of ['glass', 'water', 'lava'] as const) {
         expect(Object.values(TILE_BY_BLOCK_NAME[blockName]).some((tile) => transparentTiles.includes(tile))).toBe(true)
       }
-      const waterFlags = three.meshes()[2]?.geometry.attributes.get('waterSurface')?.array ?? []
+      const waterFlags = three.meshes().find((candidate) => candidate.material === materials.transparent)?.geometry.attributes.get('waterSurface')?.array ?? []
       expect(Array.from(waterFlags).some((flag) => flag === 1)).toBe(true)
 
       yield* renderer.dispose

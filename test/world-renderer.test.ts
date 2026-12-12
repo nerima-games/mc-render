@@ -453,16 +453,14 @@ describe('acquiring the renderer', () => {
         },
       ])
 
-      expect(three.meshes()).toHaveLength(4)
-      expect(three.scene().members()).toHaveLength(4)
+      expect(three.meshes()).toHaveLength(3)
+      expect(three.scene().members()).toHaveLength(3)
       expect(three.meshes().map(({ material }) => material)).toStrictEqual([
-        materials.opaque,
-        materials.cutout,
         materials.transparent,
         materials.opaque,
+        materials.cutout,
       ])
-      expect(three.meshes()[2]?.renderOrder).toBe(three.meshes()[3]?.renderOrder)
-      expect(three.meshes()[2]?.renderOrder).toBe(0)
+      expect(three.meshes()[0]?.renderOrder).toBe(0)
       expect(three.geometries().every((geometry) => geometry.boundingSphereComputations() === 1)).toBe(true)
 
       yield* renderer.dispose
@@ -631,17 +629,15 @@ describe('acquiring the renderer', () => {
               transparentSolidBuffers: buffers,
               waterBuffers: buffers,
             }]))
-            const expected = [materials.opaque]
-            if (hasCutout) {
-              expected.push(materials.cutout)
-            } else {
-              expected.push(materials.opaque)
-            }
+            let transparent = materials.opaque
+            let cutout = materials.opaque
             if (hasTransparent) {
-              expected.push(materials.transparent)
-            } else {
-              expected.push(materials.opaque)
+              ;({ transparent } = materials)
             }
+            if (hasCutout) {
+              ;({ cutout } = materials)
+            }
+            const expected = [transparent, materials.opaque, cutout]
             const assigned = three.meshes().map(({ material }) => material)
             Effect.runSync(renderer.dispose)
             return assigned.length === expected.length && assigned.every((material, index) => material === expected[index])
@@ -666,10 +662,96 @@ describe('chunk geometry in the scene', () => {
       ])
 
       expect(yield* renderer.chunkKeys).toStrictEqual(['0,0', '1,0'])
+      expect(three.scene().members()).toHaveLength(1)
+      expect(three.geometries()).toHaveLength(1)
+      expect(three.geometries()[0]?.disposed()).toBe(false)
+      expect(three.geometries()[0]?.attributes.get('color')?.array).toStrictEqual(
+        combineChunkGeometry(buildChunkGeometry([quad({ ao: 2 })]), buildChunkGeometry([quad()])).colors,
+      )
+    }),
+  )
+
+  it.effect('rebuilds only changed regions and removes replaced data immediately', () =>
+    Effect.gen(function* () {
+      const three = makeFakeThree()
+      const renderer = yield* makeWorldRenderer(three, FAKE_CANVAS, VIEWPORT)
+      const first = buildChunkGeometry([quad({ lx: -16 })])
+      const neighbour = buildChunkGeometry([quad({ lx: -32 })])
+      const outside = buildChunkGeometry([quad({ lx: 32 })])
+      const a = chunkKeyOf(chunkCoord(-1, 0))
+      const b = chunkKeyOf(chunkCoord(-2, 0))
+      const c = chunkKeyOf(chunkCoord(2, 0))
+      yield* renderer.setChunks([{ key: a, buffers: first }, { key: b, buffers: neighbour }, { key: c, buffers: outside }])
       expect(three.scene().members()).toHaveLength(2)
-      expect(three.geometries()[0]?.disposed()).toBe(true)
-      expect(three.geometries()[1]?.disposed()).toBe(false)
-      expect(three.geometries()[2]?.disposed()).toBe(false)
+      const region = requiredTestValue(three.meshes().find((mesh) => mesh.geometry.index()?.array.length === 12))
+      const other = requiredTestValue(three.meshes().find((mesh) => mesh.geometry.index()?.array.length === 6))
+      const replacement = buildChunkGeometry([quad({ lx: -15 })])
+      yield* renderer.setChunk(a, replacement)
+      expect(region.geometry.disposed()).toBe(true)
+      expect(other.geometry.disposed()).toBe(false)
+      const live = three.meshes().filter((mesh) => three.scene().members().includes(mesh))
+      expect(live).toHaveLength(2)
+      const merged = requiredTestValue(live.find((mesh) => mesh !== other))
+      expect(Array.from(merged.geometry.attributes.get('position')?.array ?? [])).toStrictEqual([
+        ...replacement.positions, ...neighbour.positions,
+      ])
+      expect(Array.from(merged.geometry.index()?.array ?? [])).toStrictEqual([0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7])
+      yield* renderer.removeChunk(a)
+      expect(merged.geometry.disposed()).toBe(true)
+      expect((yield* renderer.chunkKeys).toSorted()).toStrictEqual([b, c].toSorted())
+      yield* renderer.setChunk(a, first)
+      expect((yield* renderer.chunkKeys).toSorted()).toStrictEqual([a, b, c].toSorted())
+      yield* renderer.dispose
+      expect(three.geometries().every((geometry) => geometry.disposed())).toBe(true)
+    }),
+  )
+
+  it.effect('keeps only the latest geometry through repeated edits', () =>
+    Effect.sync(() => {
+      FastCheck.assert(FastCheck.property(
+        FastCheck.array(FastCheck.integer({ min: 0, max: 3 }), { minLength: 1, maxLength: 12 }),
+        (levels) => {
+          const three = makeFakeThree()
+          const renderer = Effect.runSync(makeWorldRenderer(three, FAKE_CANVAS, VIEWPORT))
+          const key = chunkKeyOf(chunkCoord(-1, 0))
+          for (const ao of levels) {
+            const buffers = buildChunkGeometry([quad({ ao })])
+            Effect.runSync(renderer.setChunk(key, buffers))
+            const live = three.meshes().filter((mesh) => three.scene().members().includes(mesh))
+            expect(live).toHaveLength(1)
+            expect(live[0]?.geometry.attributes.get('color')?.array).toStrictEqual(buffers.colors)
+            expect(three.geometries().slice(0, -1).every((geometry) => geometry.disposed())).toBe(true)
+          }
+          Effect.runSync(renderer.dispose)
+          expect(three.geometries().every((geometry) => geometry.disposed())).toBe(true)
+        },
+      ), { seed: 0x23, numRuns: 100 })
+    }),
+  )
+
+  it.effect('releases each region geometry once across replacement, unload and disposal', () =>
+    Effect.gen(function* () {
+      const three = makeFakeThree()
+      const renderer = yield* makeWorldRenderer(three, FAKE_CANVAS, VIEWPORT)
+      const a = chunkKeyOf(chunkCoord(0, 0))
+      const b = chunkKeyOf(chunkCoord(1, 0))
+      const data = buildChunkGeometry([quad()])
+      yield* renderer.setChunks([{ key: a, buffers: data }, { key: b, buffers: data }])
+      const first = requiredTestValue(three.geometries()[0])
+      const firstDispose = vi.spyOn(first, 'dispose')
+      yield* renderer.setChunk(a, data)
+      const second = requiredTestValue(three.geometries()[1])
+      const secondDispose = vi.spyOn(second, 'dispose')
+      yield* renderer.removeChunk(a)
+      const third = requiredTestValue(three.geometries()[2])
+      const thirdDispose = vi.spyOn(third, 'dispose')
+      yield* renderer.removeChunk(b)
+      yield* renderer.dispose
+      yield* renderer.dispose
+      expect(firstDispose).toHaveBeenCalledTimes(1)
+      expect(secondDispose).toHaveBeenCalledTimes(1)
+      expect(thirdDispose).toHaveBeenCalledTimes(1)
+      expect(three.scene().members()).toStrictEqual([])
     }),
   )
 
@@ -814,7 +896,7 @@ describe('chunk geometry in the scene', () => {
     }),
   )
 
-  it.effect('several chunks coexist, one mesh each', () =>
+  it.effect('several chunks coexist in one region mesh', () =>
     Effect.gen(function* () {
       const three = makeFakeThree()
       const renderer = yield* makeWorldRenderer(three, FAKE_CANVAS, VIEWPORT)
@@ -823,7 +905,7 @@ describe('chunk geometry in the scene', () => {
       yield* renderer.setChunk(chunkKeyOf(chunkCoord(1, 0)), buildChunkGeometry([quad()]))
       yield* renderer.setChunk(chunkKeyOf(chunkCoord(0, 1)), buildChunkGeometry([quad()]))
 
-      expect(three.scene().members()).toHaveLength(3)
+      expect(three.scene().members()).toHaveLength(1)
       expect((yield* renderer.chunkKeys).toSorted()).toStrictEqual(['0,0', '0,1', '1,0'])
     }),
   )
@@ -1850,8 +1932,39 @@ describe('drawing', () => {
         false,
         false,
       ])
-      expect(three.meshes().map(({ visible }) => visible)).toStrictEqual([true, false, false])
+      expect(three.meshes().filter((mesh) => three.scene().members().includes(mesh)).map(({ visible }) => visible))
+        .toStrictEqual([true, false])
       expect(three.renderer().renderCalls()).toBe(1)
+    }),
+  )
+
+  it.effect('rebuilds a region when the column distance mask changes', () =>
+    Effect.gen(function* () {
+      const three = makeFakeThree()
+      const renderer = yield* makeWorldRenderer(three, FAKE_CANVAS, VIEWPORT, {
+        renderDistance: RenderDistanceChunks(2),
+      })
+      const near = buildChunkGeometry([quad({ lx: 32, lz: -10 })])
+      const far = buildChunkGeometry([quad({ lx: 48, lz: -10 })])
+      yield* renderer.setChunks([
+        { key: chunkKeyOf(chunkCoord(2, 0)), buffers: near },
+        { key: chunkKeyOf(chunkCoord(3, 0)), buffers: far },
+      ])
+      const live = () => three.meshes().filter((mesh) => three.scene().members().includes(mesh))
+      yield* renderer.draw(mirroredCameraState(poseAt(0, 0, 0, 0, 0)))
+      const one = requiredTestValue(live()[0])
+      expect(one.geometry.index()?.array.length).toBe(6)
+      expect(one.geometry.attributes.get('position')?.array).toStrictEqual(near.positions)
+      yield* renderer.draw(mirroredCameraState(poseAt(0, 0, 0, 0, 0)))
+      expect(live()[0]).toBe(one)
+      yield* renderer.draw(mirroredCameraState(poseAt(16, 0, 0, 0, 0)))
+      const both = requiredTestValue(live()[0])
+      expect(one.geometry.disposed()).toBe(true)
+      expect(both.geometry.index()?.array.length).toBe(12)
+      yield* renderer.draw(mirroredCameraState(poseAt(0, 0, 0, 0, 0)))
+      expect(both.geometry.disposed()).toBe(true)
+      expect(live()[0]?.geometry.attributes.get('position')?.array).toStrictEqual(near.positions)
+      yield* renderer.dispose
     }),
   )
 
@@ -1900,11 +2013,13 @@ describe('drawing', () => {
       yield* renderer.setChunk(chunkKeyOf(chunkCoord(0, 0)), buildChunkGeometry([quad({ lx: 10, lz: -10 })]))
       yield* renderer.setChunk(chunkKeyOf(chunkCoord(1, 0)), buildChunkGeometry([]))
       yield* renderer.draw(mirroredCameraState(poseAt(0, 0, 0, 0, 0)))
-      expect(three.meshes().map(({ visible }) => visible)).toStrictEqual([false])
+      expect(three.meshes().filter((mesh) => three.scene().members().includes(mesh)).map(({ visible }) => visible))
+        .toStrictEqual([false])
 
       yield* renderer.resize(200, 100)
       yield* renderer.draw(mirroredCameraState(poseAt(0, 0, 0, 0, 0)))
-      expect(three.meshes().map(({ visible }) => visible)).toStrictEqual([true])
+      expect(three.meshes().filter((mesh) => three.scene().members().includes(mesh)).map(({ visible }) => visible))
+        .toStrictEqual([true])
     }),
   )
 
