@@ -53,6 +53,7 @@ import { CHUNK_SIZE, meshChunk } from '@nerima-games/mc-meshing'
 import { type ChunkGeometryUpdate, type ChunkKey, type WorldRenderer } from './world-renderer.js'
 import { Effect, Ref, Result, Schema, Semaphore } from 'effect'
 import { type LightQueueUnderflowError, chunkKeyOf as worldgenChunkKeyOf } from '@nerima-games/mc-worldgen'
+import { enableChunkUpload, readChunkUpload } from './chunk-upload-observation.js'
 import type { ChunkMeshingWorkerFailure } from './chunk-meshing-worker.js'
 import type { LodInputError } from '../domain/level-of-detail.js'
 import type { WorkerCount } from '../domain/worker-parallelism.js'
@@ -305,6 +306,8 @@ export const EMPTY_SYNC_REPORT: SyncReport = { deferred: 0, meshed: 0, removed: 
 
 /** Everything a caller may vary. */
 export type SyncOptions = {
+  /** Enable upload observations for subsequently created geometry. */
+  readonly observeUploads?: boolean
   /** Vertex colouring. Defaults to `buildChunkGeometry`'s AO-only grey. */
   readonly color?: QuadColor
   /** Resolve vertex colouring after meshing, for chunk-scoped data such as light. */
@@ -335,6 +338,64 @@ type ChunkRenderFault = Readonly<{
   readonly occurrences: number
 }>
 
+export type ChunkUploadState = 'absent' | 'empty' | 'failed' | 'pending' | 'rebuilding' | 'meshed' | 'uploaded' | 'unobservable'
+
+export type ChunkUploadObservation = Readonly<{ readonly state: ChunkUploadState; readonly visible: boolean }>
+
+type ChunkRequestTracker = {
+  readonly changed: (chunks: ReadonlyArray<ChunkRef>) => void
+  readonly removed: (chunks: ReadonlyArray<ChunkRef>) => void
+  readonly failed: (chunks: ReadonlyArray<ChunkMeshingFault>) => void
+  readonly applied: (updates: ReadonlyArray<ChunkGeometryUpdate>) => void
+  readonly requests: Map<ChunkKey, 'pending' | 'failed' | 'ready'>
+}
+
+const makeChunkRequestTracker = (renderer: WorldRenderer, options: SyncOptions): ChunkRequestTracker => {
+  if (options.observeUploads === true) { enableChunkUpload(renderer) }
+  const requests = new Map<ChunkKey, 'pending' | 'failed' | 'ready'>()
+  return {
+    applied: (updates) => { for (const update of updates) { requests.set(update.key, 'ready') } },
+    changed: (chunks) => { for (const chunk of chunks) { requests.set(chunkKeyOf(chunk), 'pending') } },
+    failed: (faults) => { for (const fault of faults) { requests.set(chunkKeyOf(fault.chunk), 'failed') } },
+    removed: (chunks) => { for (const chunk of chunks) { requests.delete(chunkKeyOf(chunk)) } },
+    requests,
+  }
+}
+
+const OBSERVATION_EMPTY_COUNT = 0
+
+const readyChunkObservation = (
+  snapshot: import('./chunk-upload-observation.js').ChunkUploadSnapshot | undefined,
+  visible: boolean,
+): ChunkUploadObservation => {
+  if (snapshot === undefined) { return { state: 'unobservable', visible: false } }
+  const { parts } = snapshot
+  if (parts.length === OBSERVATION_EMPTY_COUNT) { return { state: 'empty', visible: false } }
+  if (parts.some((part) => part.state === 'meshed')) { return { state: 'meshed', visible } }
+  if (parts.some((part) => part.state === 'unobservable')) { return { state: 'unobservable', visible } }
+  return { state: 'uploaded', visible }
+}
+
+const chunkObservation = (
+  request: 'pending' | 'failed' | 'ready' | undefined,
+  snapshot: import('./chunk-upload-observation.js').ChunkUploadSnapshot | undefined,
+): ChunkUploadObservation => {
+  const visible = snapshot?.parts.some((part) => part.visible) ?? false
+  if (request === undefined) { return { state: 'absent', visible: false } }
+  if (request === 'failed') { return { state: 'failed', visible } }
+  if (request === 'pending' && visible) { return { state: 'rebuilding', visible } }
+  if (request === 'pending') { return { state: 'pending', visible } }
+  return readyChunkObservation(snapshot, visible)
+}
+
+const observeChunkUpload = (
+  renderer: WorldRenderer,
+  tracker: ChunkRequestTracker,
+  chunk: ChunkRef,
+): Effect.Effect<ChunkUploadObservation> =>
+  Effect.map(readChunkUpload(renderer, chunkKeyOf(chunk)), (snapshot) =>
+    chunkObservation(tracker.requests.get(chunkKeyOf(chunk)), snapshot))
+
 /** A renderer's exclusive connection to one ChunkStore dirty subscription. */
 export type WorldRendererAttachment = {
   /** Drain and apply at most one coalesced dirty batch. */
@@ -344,6 +405,8 @@ export type WorldRendererAttachment = {
   /** Unsubscribe once; queued and future updates become no-ops. */
   readonly detach: Effect.Effect<void>
   readonly attached: Effect.Effect<boolean>
+  /** Uploaded means bufferData was issued, not that GPU execution completed; unobservable means the upload cannot be observed. */
+  readonly observeChunk: (chunk: ChunkRef) => Effect.Effect<ChunkUploadObservation>
 }
 
 /** The one frame-driven operation `render:chunk-sync` needs. */
@@ -545,6 +608,25 @@ const removeChunks = (
     return removed
   })
 
+const removeTrackedChunks = (
+  renderer: WorldRenderer,
+  chunks: ReadonlyArray<ChunkRef>,
+  mesher: ChunkMesher,
+  tracker: ChunkRequestTracker | undefined,
+): Effect.Effect<number> => Effect.map(removeChunks(renderer, chunks, mesher), (count) => {
+  tracker?.removed(chunks)
+  return count
+})
+
+const recordChunkResults = (
+  tracker: ChunkRequestTracker | undefined,
+  faults: ReadonlyArray<ChunkMeshingFault>,
+  updates: ReadonlyArray<ChunkGeometryUpdate>,
+): void => {
+  tracker?.failed(faults)
+  tracker?.applied(updates)
+}
+
 const includeLodChanges = (
   changedChunks: ReadonlyArray<ChunkRef>,
   lodChangedChunks: ReadonlyArray<ChunkRef>,
@@ -650,15 +732,18 @@ const syncWorldWithFaults = (
   source: DirtySource,
   mesher: ChunkMesher,
   options: SyncOptions = {},
+  tracker?: ChunkRequestTracker,
 ): Effect.Effect<Readonly<{ readonly report: SyncReport; readonly faults: ReadonlyArray<SyncFault> }>> =>
   Effect.gen(function* () {
     const batch = yield* source.drain
 
-    const removed = yield* removeChunks(renderer, batch.removed, mesher)
+    const removed = yield* removeTrackedChunks(renderer, batch.removed, mesher, tracker)
     const lod = lodRefreshForMesher(mesher)
     const changedChunks = includeLodChanges(batch.changed, lod.changedChunks)
+    tracker?.changed(changedChunks)
     const { deferred, faults, updates } = yield* meshChangedChunks(changedChunks, mesher, options)
     yield* renderer.setChunks(updates)
+    recordChunkResults(tracker, faults, updates)
 
     const allFaults: Array<SyncFault> = [...lod.faults, ...faults]
     return { faults: allFaults, report: { deferred, meshed: updates.length, removed } }
@@ -751,16 +836,16 @@ export const attachWorldRenderer = (
 ): Effect.Effect<WorldRendererAttachment> =>
   Effect.gen(function* () {
     const subscription = yield* store.subscribeDirty
-    const isAttached = yield* Ref.make(true)
-    const faultQueue = yield* makeRenderFaultQueue()
+    const [isAttached, faultQueue] = yield* Effect.all([Ref.make(true), makeRenderFaultQueue()])
     const mutex = yield* Semaphore.make(MUTEX_PERMITS)
+    const tracker = makeChunkRequestTracker(renderer, options)
 
     const updateIfAttached = (active: boolean): Effect.Effect<SyncReport> =>
       Effect.gen(function* () {
         if (!active) {
           return EMPTY_SYNC_REPORT
         }
-        const result = yield* syncWorldWithFaults(renderer, subscription, mesher, options)
+        const result = yield* syncWorldWithFaults(renderer, subscription, mesher, options, tracker)
         yield* faultQueue.record(result.faults)
         return result.report
       })
@@ -778,7 +863,7 @@ export const attachWorldRenderer = (
       Effect.flatMap(Ref.getAndSet(isAttached, false), unsubscribeIfWasAttached),
     )
 
-    return { attached: Ref.get(isAttached), detach, drainFaults: faultQueue.drain, update }
+    return { attached: Ref.get(isAttached), detach, drainFaults: faultQueue.drain, observeChunk: (chunk) => observeChunkUpload(renderer, tracker, chunk), update }
   })
 
 /**

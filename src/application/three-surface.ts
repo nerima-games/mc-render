@@ -157,6 +157,7 @@ export type ThreeBufferAttribute = Record<never, never>
 /** A buffer attribute whose existing GPU storage can be marked dirty. */
 export interface ThreeDynamicBufferAttribute extends ThreeBufferAttribute {
   set needsUpdate(value: boolean)
+  onUpload?(callback: () => void): unknown
 }
 
 /**
