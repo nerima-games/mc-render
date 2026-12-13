@@ -52,6 +52,7 @@ jobs:
     timeout-minutes: 20
     outputs:
       texture_tiles_check: ${{ steps.tiles.outputs.check }}
+      status_checks: ${{ steps.suite-count.outputs.status_checks }}
 
     steps:
       - name: Checkout
@@ -109,7 +110,11 @@ jobs:
           fi
 
       - name: Coverage
-        run: nix develop --command pnpm test:coverage
+        run: nix develop --command pnpm test:coverage --reporter=json --outputFile=vitest-report.json
+
+      - name: Count unit test suites
+        id: suite-count
+        run: nix develop --command pnpm exec tsx scripts/status/suite-count.ts vitest-report.json >> "$GITHUB_OUTPUT"
 
       - name: Verify package boundary
         env:
@@ -152,11 +157,12 @@ jobs:
       - name: Write status checks
         env:
           TEXTURE_TILES_CHECK: ${{ needs.ci.outputs.texture_tiles_check }}
+          STATUS_CHECKS: ${{ needs.ci.outputs.status_checks }}
         run: |
           if [ -n "${TEXTURE_TILES_CHECK}" ]; then
-            jq -n --argjson check "${TEXTURE_TILES_CHECK}" '[$check]' > status-checks.json
+            jq -n --argjson check "${TEXTURE_TILES_CHECK}" --argjson suiteChecks "${STATUS_CHECKS:-[]}" '[$check] + $suiteChecks' > status-checks.json
           else
-            echo '[]' > status-checks.json
+            jq -n --argjson suiteChecks "${STATUS_CHECKS:-[]}" '$suiteChecks' > status-checks.json
           fi
 
       - name: Publish status
