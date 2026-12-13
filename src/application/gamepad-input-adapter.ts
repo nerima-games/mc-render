@@ -24,6 +24,7 @@ const firstConnected = (pads: ReadonlyArray<GamepadSnapshot | null>): GamepadSna
 
 /** Shared "no binding" result so call sites never spell the `undefined` literal. */
 const NO_BOUND_GAMEPAD_ACTION: InputAction | undefined = undefined
+const FIRST_BUTTON_INDEX = 0
 
 const bindingForButtonIndex = (
   index: number,
@@ -73,18 +74,25 @@ type GamepadButtonPollContext = {
   readonly previousButtons: boolean[]
 }
 
+const pressedActions = (bindings: GamepadBindings, buttons: ReadonlyArray<boolean>): Set<InputAction> => {
+  const actions = new Set<InputAction>()
+  buttons.forEach((pressed, index) => {
+    const action = bindingForButtonIndex(index, bindings)
+    if (pressed && action !== undefined) { actions.add(action) }
+  })
+  return actions
+}
+
 const processGamepadButtons = (context: GamepadButtonPollContext): Effect.Effect<void> =>
   Effect.gen(function* processButtons() {
     const { bindings, input, pad, previousButtons } = context
-    const buttonCount = Math.max(previousButtons.length, pad.buttons.length)
-    for (let index = 0; index < buttonCount; index++) {
-      const action = bindingForButtonIndex(index, bindings)
-      const wasPressed = previousButtons[index] ?? false
-      const isPressed = gamepadButtonIsPressed(pad.buttons[index])
-      yield* dispatchGamepadButtonEdge({ action, input, isPressed, wasPressed })
-      previousButtons[index] = isPressed
+    const currentButtons = Array.from(pad.buttons, gamepadButtonIsPressed)
+    const previousActions = pressedActions(bindings, previousButtons)
+    const currentActions = pressedActions(bindings, currentButtons)
+    for (const action of new Set([...previousActions, ...currentActions])) {
+      yield* dispatchGamepadButtonEdge({ action, input, isPressed: currentActions.has(action), wasPressed: previousActions.has(action) })
     }
-    previousButtons.length = pad.buttons.length
+    previousButtons.splice(FIRST_BUTTON_INDEX, previousButtons.length, ...currentButtons)
   })
 
 export const makeGamepadInputAdapter = (
@@ -95,9 +103,11 @@ export const makeGamepadInputAdapter = (
   const previousButtons: boolean[] = []
 
   const reset = Effect.gen(function* resetGamepadState() {
+    const releasedActions = new Set<InputAction>()
     for (let index = 0; index < previousButtons.length; index++) {
       const action = bindingForButtonIndex(index, bindings)
-      if (previousButtons[index] && typeof action !== 'undefined') {
+      if (previousButtons[index] && typeof action !== 'undefined' && !releasedActions.has(action)) {
+        releasedActions.add(action)
         yield* input.dispatch({ action, kind: 'gamepadrelease', target: GAMEPLAY_LISTENER_TARGET })
       }
     }

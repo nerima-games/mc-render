@@ -126,6 +126,7 @@ export type ProductionWorldRendererOptions<
   'material' | 'cutoutMaterial' | 'transparentMaterial' | 'applyMaterialEnvironment' | 'beforeDraw'
 > & {
   readonly particles?: ParticlePoolOptions
+  readonly reducedMotion?: boolean
 }
 
 type UpdatablePresentationTexture = RenderPresentationTexture & {
@@ -200,10 +201,11 @@ const drawProductionPresentation = <TTexture extends RenderPresentationTexture>(
     camera: MirroredCameraState
     dimension: Dimension
     frame: ProductionFrame | undefined
+    reducedMotion: boolean | undefined
   }>,
 ): Effect.Effect<void, unknown> =>
   Effect.gen(function* updatePresentationFrame() {
-    const { camera, dimension, frame } = input
+    const { camera, dimension, frame, reducedMotion } = input
     const currentFrame = frame ?? INITIAL_FRAME
     const { timeOfDayTicks } = currentFrame
     yield* Effect.fromResult(presentation.sky.update({
@@ -220,21 +222,26 @@ const drawProductionPresentation = <TTexture extends RenderPresentationTexture>(
       simulationTick: currentFrame.simulationTick,
       timeOfDayTicks,
     }))
-    yield* Effect.fromResult(presentation.interaction.update(frame?.interaction ?? IDLE_INTERACTION_FRAME))
+    const interaction = frame?.interaction ?? IDLE_INTERACTION_FRAME
+    yield* Effect.fromResult(presentation.interaction.update({
+      ...interaction,
+      reducedMotion: reducedMotion ?? interaction.reducedMotion,
+    }))
   })
 
 const makeBeforeDraw = (
   presentation: ProductionPresentation<RenderPresentationTexture> | undefined,
   readFrame: () => ProductionFrame | undefined,
-  readDimension: () => Dimension,
+  settings: Readonly<{ readDimension: () => Dimension; reducedMotion: boolean | undefined }>,
 ): WorldRendererOptions['beforeDraw'] => {
   if (!presentation) {
     return undefined
   }
   return (camera) => drawProductionPresentation(presentation, {
     camera,
-    dimension: readDimension(),
+    dimension: settings.readDimension(),
     frame: readFrame(),
+    reducedMotion: settings.reducedMotion,
   })
 }
 
@@ -360,8 +367,11 @@ export const makeProductionWorldRenderer = <
       return { particlePool: pool, particleService: service, particles: system }
     })
     const presentation = createProductionPresentation(presentationSurface, atlasTexture)
-    const beforeDraw = makeBeforeDraw(presentation, () => frameState.latestFrame, () => frameState.activeDimension)
-    const { particles: _particles, ...rendererOptions } = options
+    const beforeDraw = makeBeforeDraw(presentation, () => frameState.latestFrame, {
+      readDimension: () => frameState.activeDimension,
+      reducedMotion: options.reducedMotion,
+    })
+    const { particles: _particles, reducedMotion: _reducedMotion, ...rendererOptions } = options
     const renderer = yield* makeWorldRenderer<TCanvas, TGeometry, TMaterial, TShaderMaterial, TMaterial>(three, canvas, viewport, {
       ...rendererOptions,
       applyMaterialEnvironment: (environment) => {

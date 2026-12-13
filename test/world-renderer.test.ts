@@ -55,6 +55,7 @@ import {
   CAMERA_FOV_DEGREES,
   CAMERA_NEAR_PLANE,
   RenderDistanceCullingErrorSchema,
+  RenderedChunkCountSchema,
   decodeRenderEntities,
   makeWorldRenderer,
   NO_DRAW_TARGET,
@@ -239,6 +240,9 @@ const setChunkWithRuntimeKey = (
   key: unknown,
   buffers: ChunkGeometryBuffers,
 ): Effect.Effect<void> => Function.prototype.apply.call(renderer.setChunk, renderer, [key, buffers])
+
+const removeChunkWithRuntimeKey = (renderer: WorldRenderer, key: unknown): Effect.Effect<void> =>
+  Function.prototype.apply.call(renderer.removeChunk, renderer, [key])
 
 describe('acquiring the renderer', () => {
   it.effect('constructs exactly one renderer, scene, camera and material', () =>
@@ -1959,6 +1963,16 @@ describe('entity meshes in the scene', () => {
   )
 
 describe('drawing', () => {
+  it.effect('accepts only nonnegative integer chunk counts', () =>
+    Effect.sync(() => {
+      for (const value of [0, 1, 100]) {
+        expect(Result.isSuccess(Schema.decodeUnknownResult(RenderedChunkCountSchema)(value))).toBe(true)
+      }
+      for (const value of [-1, 0.5, NaN, Infinity]) {
+        expect(Result.isFailure(Schema.decodeUnknownResult(RenderedChunkCountSchema)(value))).toBe(true)
+      }
+    }),
+  )
   it.effect('retains the post-processing plan supplied by the draw port', () =>
     Effect.gen(function* () {
       const three = makeFakeThree()
@@ -1985,10 +1999,14 @@ describe('drawing', () => {
       const three = makeFakeThree()
       const renderer = yield* makeWorldRenderer(three, FAKE_CANVAS, { width: 100, height: 100 })
 
+      expect(yield* renderer.frameStatistics).toBeUndefined()
+
       yield* renderer.setChunk(chunkKeyOf(chunkCoord(0, 0)), buildChunkGeometry([quad({ lz: -10 })]))
       yield* renderer.setChunk(chunkKeyOf(chunkCoord(1, 0)), buildChunkGeometry([quad({ lz: 10 })]))
       yield* renderer.setChunk(chunkKeyOf(chunkCoord(2, 0)), buildChunkGeometry([quad({ lx: 20, lz: -10 })]))
       yield* renderer.draw(mirroredCameraState(poseAt(0, 0, 0, 0, 0)))
+
+      expect(yield* renderer.frameStatistics).toStrictEqual({ visibleChunks: 1, totalChunks: 3 })
 
       expect(three.meshes().map(({ frustumCulled }) => frustumCulled)).toStrictEqual([
         false,
@@ -2038,9 +2056,11 @@ describe('drawing', () => {
         renderDistance: RenderDistanceChunks(2),
       })
       yield* renderer.setChunk(chunkKeyOf(chunkCoord(0, 0)), buildChunkGeometry([quad({ lz: -10 })]))
+      yield* renderer.setChunk(chunkKeyOf(chunkCoord(0, -3)), buildChunkGeometry([quad({ lz: -48 })]))
       yield* renderer.draw(mirroredCameraState(poseAt(0, 0, 0, 0, 0)))
 
-      expect(three.meshes().map(({ visible }) => visible)).toStrictEqual([true])
+      expect(three.meshes().map(({ visible }) => visible)).toStrictEqual([true, true])
+      expect(yield* renderer.frameStatistics).toStrictEqual({ visibleChunks: 1, totalChunks: 2 })
     }),
   )
 
@@ -2055,9 +2075,18 @@ describe('drawing', () => {
         buildChunkGeometry([quad()]),
       )
       yield* setMalformedChunk
+      expect(Result.isFailure(yield* Effect.result(renderer.draw(mirroredCameraState(poseAt(0, 0, 0, 0, 0)))))).toBe(true)
+      expect(yield* renderer.frameStatistics).toBeUndefined()
+      yield* removeChunkWithRuntimeKey(renderer, 'not-a-chunk-key')
+      yield* renderer.setChunk(chunkKeyOf(chunkCoord(0, 0)), buildChunkGeometry([quad({ lz: -10 })]))
+      yield* renderer.draw(mirroredCameraState(poseAt(0, 0, 0, 0, 0)))
+      const previousStatistics = yield* renderer.frameStatistics
+      expect(previousStatistics).toStrictEqual({ visibleChunks: 1, totalChunks: 1 })
+      yield* setMalformedChunk
 
       const drawResult = yield* Effect.result(renderer.draw(mirroredCameraState(poseAt(0, 64, 0, 0, 0))))
       expect(Result.isFailure(drawResult)).toBe(true)
+      expect(yield* renderer.frameStatistics).toStrictEqual(previousStatistics)
       if (Result.isFailure(drawResult)) {
         const decoded = Schema.decodeUnknownResult(RenderDistanceCullingErrorSchema)(drawResult.failure)
         expect(Result.isSuccess(decoded)).toBe(true)

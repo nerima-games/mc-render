@@ -176,6 +176,13 @@ describe('edge extrusion', () => {
   it.effect('keeps tile zero transparent and repeats edge pixels around a diagnostic tile', () =>
     Effect.sync(() => {
       const atlas = Result.getOrThrow(generateTerrainAtlas())
+      let visibleTiles = 0
+      for (let tile = 0; tile < ATLAS_TILE_COUNT; tile += 1) {
+        const origin = Result.getOrThrow(tileImageOriginPixels(tile))
+        const alpha = ((origin.y * atlas.width + origin.x) * 4) + 3
+        if (atlas.data[alpha] !== 0) { visibleTiles += 1 }
+      }
+      expect(visibleTiles).toBeGreaterThanOrEqual(140)
       const pixel = (x: number, y: number): ReadonlyArray<number> => {
         const offset = (y * atlas.width + x) * 4
         return [...atlas.data.slice(offset, offset + 4)]
