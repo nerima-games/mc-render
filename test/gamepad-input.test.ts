@@ -46,8 +46,8 @@ const STANDARD_GAMEPAD_BUTTON_MAPPINGS = [
   { index: 3, button: 'y', action: 'use' },
   { index: 4, button: 'leftShoulder', action: 'hotbarSlot9' },
   { index: 5, button: 'rightShoulder', action: 'hotbarSlot1' },
-  { index: 6, button: 'leftTrigger', action: undefined },
-  { index: 7, button: 'rightTrigger', action: undefined },
+  { index: 6, button: 'leftTrigger', action: 'use' },
+  { index: 7, button: 'rightTrigger', action: 'attack' },
   { index: 8, button: 'back', action: 'openInventory' },
   { index: 9, button: 'start', action: 'escape' },
   { index: 10, button: 'leftStick', action: 'sprint' },
@@ -199,6 +199,24 @@ describe('gamepad input', () => {
       yield* adapter.poll
       expect(yield* input.isActionActive('jump')).toBe(false)
       expect(yield* input.snapshot).toMatchObject({ gamepadAxes: { leftX: 0, rightX: 0 } })
+    }),
+  )
+
+  it.effect('keeps an action active while either mapped button is held', () =>
+    Effect.gen(function* () {
+      let pressed = new Set([2, 7])
+      const input = yield* makeInputService()
+      const adapter = makeGamepadInputAdapter(input, () => [pad(
+        Array.from({ length: 8 }, (_, index) => ({ pressed: pressed.has(index) })),
+      )])
+      yield* adapter.poll
+      expect(yield* input.isActionActive('attack')).toBe(true)
+      pressed = new Set([7])
+      yield* adapter.poll
+      expect(yield* input.isActionActive('attack')).toBe(true)
+      pressed = new Set()
+      yield* adapter.poll
+      expect(yield* input.isActionActive('attack')).toBe(false)
     }),
   )
 

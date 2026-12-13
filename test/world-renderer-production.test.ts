@@ -348,7 +348,7 @@ describe('makeProductionWorldRenderer (the shipped composition)', () => {
         FAKE_CANVAS,
         VIEWPORT,
         atlas,
-        { particles: { capacity: 2 } },
+        { particles: { capacity: 2 }, reducedMotion: true },
         presentationSurface,
       )
       const interactionFrame = (targetX: number, miningProgress: number, damageIntensity: number) => ({
@@ -425,6 +425,7 @@ describe('makeProductionWorldRenderer (the shipped composition)', () => {
         atlas.dispose()
         return
       }
+      expect(hand.position.x).toBeCloseTo(0.42)
       const [arm, heldBlock] = hand.children
       expect(arm).toBeInstanceOf(THREE.Mesh)
       expect(heldBlock).toBeInstanceOf(THREE.Mesh)

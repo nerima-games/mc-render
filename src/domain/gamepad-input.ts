@@ -137,8 +137,8 @@ export const DEFAULT_GAMEPAD_BINDINGS: GamepadBindings = {
   a: 'jump', b: 'sneak', back: 'openInventory', dpadDown: 'moveBackward',
   dpadLeft: 'moveLeft', dpadRight: 'moveRight', dpadUp: 'moveForward',
   home: NO_DEFAULT_BINDING, leftShoulder: 'hotbarSlot9', leftStick: 'sprint',
-  leftTrigger: NO_DEFAULT_BINDING, rightShoulder: 'hotbarSlot1', rightStick: NO_DEFAULT_BINDING,
-  rightTrigger: NO_DEFAULT_BINDING, start: 'escape', x: 'attack', y: 'use',
+  leftTrigger: 'use', rightShoulder: 'hotbarSlot1', rightStick: NO_DEFAULT_BINDING,
+  rightTrigger: 'attack', start: 'escape', x: 'attack', y: 'use',
 }
 
 /** Clamp bounds for a normalized joystick axis value. */

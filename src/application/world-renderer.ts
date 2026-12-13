@@ -991,6 +991,8 @@ export type WorldRendererEntityModelDiagnostic = Readonly<{
  * one somebody eventually adds a light to.
  */
 export type WorldRenderer = DrawPort & {
+  readonly setFovDegrees: (value: unknown) => Effect.Effect<void, Schema.SchemaError>
+  readonly frameStatistics: Effect.Effect<Readonly<{ visibleChunks: number; totalChunks: number }> | undefined>
   readonly enableUploadObservation?: () => void
   readonly readChunkUpload?: (key: ChunkKey) => Effect.Effect<ChunkUploadSnapshot | undefined>
   /** Canvas weather runtime. Call once per simulation frame. */
@@ -1202,6 +1204,10 @@ const safeAspect = (viewport: Viewport): number => {
   return IDENTITY_ASPECT
 }
 
+const MIN_RUNTIME_FOV = 0
+const MAX_RUNTIME_FOV = 180
+const RuntimeFovSchema = Schema.Finite.check(Schema.isGreaterThan(MIN_RUNTIME_FOV), Schema.isLessThan(MAX_RUNTIME_FOV))
+
 type ResolvedWorldRendererSettings = Readonly<{
   readonly fovDegrees: number
   readonly nearPlane: number
@@ -1253,6 +1259,7 @@ const resolveWorldRendererSettings = (
 
 /** One frame's advance on the submitted-frame counter. */
 const FRAME_STEP = 1
+const CHUNK_COUNT_STEP = 1
 
 /**
  * Whether a chunk mesh should be drawn this frame: it has bounds (an empty
@@ -1267,6 +1274,19 @@ const isBoundsVisible = (
   }
   return aabbIntersectsPreparedPerspectiveFrustum(bounds, frustum)
 }
+
+const updateOneChunkVisibility = <TGeometry>(input: Readonly<{
+  entry: ChunkEntry<TGeometry>
+  frustum: ReturnType<typeof preparePerspectiveFrustum>
+  key: ChunkKey
+  mirrored: MirroredCameraState
+  renderDistance: WorldRendererOptions['renderDistance']
+}>): Result.Result<boolean, RenderDistanceCullingError> =>
+  Result.map(distanceVisibility(input.key, input.mirrored.position, input.renderDistance), (withinDistance) => {
+    const visible = withinDistance && isBoundsVisible(input.entry.bounds, input.frustum)
+    for (const mesh of input.entry.meshes) { mesh.visible = visible }
+    return visible
+  })
 
 const combineBounds = (
   bounds: AxisAlignedBounds | undefined,
@@ -1860,7 +1880,7 @@ export const makeWorldRenderer = <
     const { fovDegrees, nearPlane, farPlane, weatherCapacity, initialAspect, renderer, scene, camera, postProcessing, materials } =
       createRendererSurface()
 
-    const [chunks, viewportAspect, entities, entityModelDiagnostics, framesRendered, postProcessingChain, entityAnimationTimeSecs] = yield* Effect.all([
+    const [chunks, viewportAspect, entities, entityModelDiagnostics, framesRendered, postProcessingChain, entityAnimationTimeSecs, frameStatistics, currentFov] = yield* Effect.all([
       Ref.make(new Map<ChunkKey, ChunkEntry<TGeometry>>()),
       Ref.make(initialAspect),
       Ref.make(new Map<string, EntityEntry>()),
@@ -1868,6 +1888,8 @@ export const makeWorldRenderer = <
       Ref.make(INITIAL_FRAMES_RENDERED),
       Ref.make<ReadonlyArray<PostProcessingStep>>([]),
       Ref.make(INITIAL_ENTITY_ANIMATION_TIME_SECONDS),
+      Ref.make<Readonly<{ visibleChunks: number; totalChunks: number }> | undefined>(undefined),
+      Ref.make(fovDegrees),
     ])
     const regionState: {
       camera: MirroredCameraState | undefined
@@ -2518,20 +2540,16 @@ export const makeWorldRenderer = <
         currentChunks: ReadonlyMap<ChunkKey, ChunkEntry<TGeometry>>,
         frustum: ReturnType<typeof preparePerspectiveFrustum>,
         mirrored: MirroredCameraState,
-      ): Result.Result<void, RenderDistanceCullingError> => {
+      ): Result.Result<Readonly<{ visibleChunks: number; totalChunks: number }>, RenderDistanceCullingError> => {
         const { renderDistance } = options
+        let visibleChunks = 0
         for (const [key, entry] of currentChunks) {
-          const withinDistance = distanceVisibility(key, mirrored.position, renderDistance)
-          if (Result.isFailure(withinDistance)) {
-            return Result.fail(withinDistance.failure)
-          }
-          const visible = withinDistance.success && isBoundsVisible(entry.bounds, frustum)
-          for (const mesh of entry.meshes) {
-            mesh.visible = visible
-          }
+          const visible = updateOneChunkVisibility({ entry, frustum, key, mirrored, renderDistance })
+          if (Result.isFailure(visible)) { return Result.fail(visible.failure) }
+          if (visible.success) { visibleChunks += CHUNK_COUNT_STEP }
         }
         ops.updateRegionVisibility(currentChunks, frustum, mirrored)
-        return Result.succeed(undefined)
+        return Result.succeed({ totalChunks: currentChunks.size, visibleChunks })
       },
 
       updateEntity: (entry: EntityEntry, entity: RenderEntity, visual: EntityVisualPlan): EntityEntry => {
@@ -2623,25 +2641,26 @@ export const makeWorldRenderer = <
         Effect.gen(function* drawFrame() {
           ops.applyCameraPose(mirrored)
           yield* (options.beforeDraw?.(mirrored) ?? Effect.void)
-          const [currentChunks, aspect, animationTime, currentEntities] = yield* Effect.all([
+          const [currentChunks, aspect, animationTime, currentEntities, fov] = yield* Effect.all([
             Ref.get(chunks),
             Ref.get(viewportAspect),
             Ref.get(entityAnimationTimeSecs),
             Ref.get(entities),
+            Ref.get(currentFov),
           ])
           const frustum = preparePerspectiveFrustum({
             aspect,
             camera: mirrored,
             farPlane,
             nearPlane,
-            verticalFovDegrees: fovDegrees,
+            verticalFovDegrees: fov,
           })
-          yield* Effect.fromResult(ops.updateChunkVisibility(currentChunks, frustum, mirrored))
+          const statistics = yield* Effect.fromResult(ops.updateChunkVisibility(currentChunks, frustum, mirrored))
           ops.updateTransparentSort(currentChunks, mirrored)
           ops.faceItemIconBillboards(currentEntities, mirrored.rotation.y, animationTime)
           const chain = yield* Ref.get(postProcessingChain)
           ops.renderFrame(chain)
-          yield* Ref.update(framesRendered, (drawn) => drawn + FRAME_STEP)
+          yield* Effect.all([Ref.set(frameStatistics, statistics), Ref.update(framesRendered, (drawn) => drawn + FRAME_STEP)])
         }),
       enableUploadObservation: ops.enableUploadObservation,
       entityCount: Ref.get(entities).pipe(Effect.map((current) => current.size)),
@@ -2649,6 +2668,7 @@ export const makeWorldRenderer = <
       entitySnapshot: Ref.get(entities).pipe(
         Effect.map((current) => [...current.values()].map(({ entity }) => copyEntity(entity))),
       ),
+      frameStatistics: Ref.get(frameStatistics),
       framesRendered: Ref.get(framesRendered),
       postProcessingChain: Ref.get(postProcessingChain),
       readChunkUpload: (key) => Ref.get(chunks).pipe(Effect.map((current) => chunkUploadSnapshot(current.get(key)))),
@@ -2680,6 +2700,12 @@ export const makeWorldRenderer = <
       setChunks: ops.setChunks,
       setEntityAnimationTimeSeconds: (seconds: AnimationSeconds) => Ref.set(entityAnimationTimeSecs, seconds),
       setEnvironment: ops.setEnvironment,
+      setFovDegrees: (value: unknown) => Effect.gen(function* () {
+        const fov = yield* Effect.fromResult(Schema.decodeUnknownResult(RuntimeFovSchema)(value))
+        yield* Ref.set(currentFov, fov)
+        camera.fov = fov
+        camera.updateProjectionMatrix()
+      }),
       setPostProcessingChain: (chain) => Ref.set(postProcessingChain, chain),
       syncEntities: ops.entitySync.syncEntities,
       syncEntityFrame: ops.entitySync.syncEntityFrame,

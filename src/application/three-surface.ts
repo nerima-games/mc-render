@@ -290,6 +290,7 @@ export type ThreeCamera = {
 /** The camera members the mirror writes, plus the projection it invalidates. */
 export type ThreePerspectiveCamera = ThreeCamera & {
   aspect: number
+  fov: number
   readonly updateProjectionMatrix: () => void
 }
 
