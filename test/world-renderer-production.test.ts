@@ -328,6 +328,43 @@ describe('makeProductionWorldRenderer (the shipped composition)', () => {
     }),
   )
 
+  for (const { option, frameReduced, expectedX } of [
+    { option: undefined, frameReduced: true, expectedX: 0.42 },
+    { option: false, frameReduced: true, expectedX: 0.42 + Math.cos(0.5) * 0.5 * 0.018 },
+    { option: true, frameReduced: false, expectedX: 0.42 },
+  ]) {
+    it.effect(`uses reduced motion option ${String(option)} with frame ${String(frameReduced)}`, () =>
+      Effect.gen(function* () {
+        const three = makeFakeThree()
+        const atlas = new THREE.Texture()
+        let options: { reducedMotion?: boolean } = {}
+        if (option !== undefined) { options = { reducedMotion: option } }
+        const renderer = yield* makeProductionWorldRenderer<
+          FakeCanvas, FakeGeometry, FakeMaterial, FakeInstancedGeometry, FakeShaderMaterial,
+          THREE.Texture, THREE.BufferGeometry<THREE.NormalBufferAttributes>, THREE.MeshBasicMaterial,
+          THREE.LineBasicMaterial, THREE.PointsMaterial
+        >(three, FAKE_CANVAS, VIEWPORT, atlas, options, presentationSurface)
+        yield* renderer.advanceFrame({
+          ...makeAnimationClockInput(1, 0, 1),
+          cameraPosition: { worldX: 0, worldY: 0, worldZ: 0 },
+          deltaSecs: decodeDelta(0.1),
+          interaction: {
+            action: 'idle', actionProgress: 0, damageDirection: { x: 0, y: 0 }, damageIntensity: 0,
+            gaitPhaseRadians: 0.5, miningProgress: 0, movementIntensity: 0.5, reducedMotion: frameReduced,
+          },
+        })
+        yield* renderer.draw(mirroredCameraState(undefined))
+        const [overlay] = three.camera().cameraObjects()
+        expect(overlay).toBeInstanceOf(THREE.Group)
+        if (!(overlay instanceof THREE.Group)) { throw new Error('missing camera overlay') }
+        const [hand] = overlay.children
+        expect(hand?.position.x).toBeCloseTo(expectedX, 8)
+        yield* renderer.dispose
+        atlas.dispose()
+      }),
+    )
+  }
+
   it.effect('updates and draws sky and interaction visuals on each production frame', () =>
     Effect.gen(function* () {
       const three = makeFakeThree()

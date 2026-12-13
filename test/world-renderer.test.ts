@@ -241,6 +241,9 @@ const setChunkWithRuntimeKey = (
   buffers: ChunkGeometryBuffers,
 ): Effect.Effect<void> => Function.prototype.apply.call(renderer.setChunk, renderer, [key, buffers])
 
+const removeChunkWithRuntimeKey = (renderer: WorldRenderer, key: unknown): Effect.Effect<void> =>
+  Function.prototype.apply.call(renderer.removeChunk, renderer, [key])
+
 describe('acquiring the renderer', () => {
   it.effect('constructs exactly one renderer, scene, camera and material', () =>
     Effect.gen(function* () {
@@ -2053,9 +2056,11 @@ describe('drawing', () => {
         renderDistance: RenderDistanceChunks(2),
       })
       yield* renderer.setChunk(chunkKeyOf(chunkCoord(0, 0)), buildChunkGeometry([quad({ lz: -10 })]))
+      yield* renderer.setChunk(chunkKeyOf(chunkCoord(0, -3)), buildChunkGeometry([quad({ lz: -48 })]))
       yield* renderer.draw(mirroredCameraState(poseAt(0, 0, 0, 0, 0)))
 
-      expect(three.meshes().map(({ visible }) => visible)).toStrictEqual([true])
+      expect(three.meshes().map(({ visible }) => visible)).toStrictEqual([true, true])
+      expect(yield* renderer.frameStatistics).toStrictEqual({ visibleChunks: 1, totalChunks: 2 })
     }),
   )
 
@@ -2070,10 +2075,18 @@ describe('drawing', () => {
         buildChunkGeometry([quad()]),
       )
       yield* setMalformedChunk
+      expect(Result.isFailure(yield* Effect.result(renderer.draw(mirroredCameraState(poseAt(0, 0, 0, 0, 0)))))).toBe(true)
+      expect(yield* renderer.frameStatistics).toBeUndefined()
+      yield* removeChunkWithRuntimeKey(renderer, 'not-a-chunk-key')
+      yield* renderer.setChunk(chunkKeyOf(chunkCoord(0, 0)), buildChunkGeometry([quad({ lz: -10 })]))
+      yield* renderer.draw(mirroredCameraState(poseAt(0, 0, 0, 0, 0)))
+      const previousStatistics = yield* renderer.frameStatistics
+      expect(previousStatistics).toStrictEqual({ visibleChunks: 1, totalChunks: 1 })
+      yield* setMalformedChunk
 
       const drawResult = yield* Effect.result(renderer.draw(mirroredCameraState(poseAt(0, 64, 0, 0, 0))))
       expect(Result.isFailure(drawResult)).toBe(true)
-      expect(yield* renderer.frameStatistics).toBeUndefined()
+      expect(yield* renderer.frameStatistics).toStrictEqual(previousStatistics)
       if (Result.isFailure(drawResult)) {
         const decoded = Schema.decodeUnknownResult(RenderDistanceCullingErrorSchema)(drawResult.failure)
         expect(Result.isSuccess(decoded)).toBe(true)

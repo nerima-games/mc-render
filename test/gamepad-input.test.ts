@@ -220,6 +220,29 @@ describe('gamepad input', () => {
     }),
   )
 
+  it.effect('dispatches one release when both attack buttons disconnect', () =>
+    Effect.gen(function* () {
+      let connected = true
+      const input = yield* makeInputService()
+      const releases: Array<string> = []
+      const adapter = makeGamepadInputAdapter({
+        ...input,
+        dispatch: (event) => {
+          if (event.kind === 'gamepadrelease') { releases.push(event.action) }
+          return input.dispatch(event)
+        },
+      }, () => {
+        if (!connected) { return [null] }
+        return [pad(Array.from({ length: 8 }, (_, index) => ({ pressed: index === 2 || index === 7 })))]
+      })
+      yield* adapter.poll
+      connected = false
+      yield* adapter.poll
+      expect(releases).toStrictEqual(['attack'])
+      expect(yield* input.isActionActive('attack')).toBe(false)
+    }),
+  )
+
   it.effect('maps every Standard Gamepad button index to its button and action', () =>
     Effect.gen(function* () {
       let current: ReadonlyArray<GamepadSnapshot | null> = []
