@@ -150,15 +150,13 @@ class FakeScene implements ThreeScene {
 }
 
 class FakePerspectiveCamera implements ThreePerspectiveCamera {
-  fov: number
   readonly position = { set: (_x: number, _y: number, _z: number): unknown => undefined }
   readonly rotation = { set: (_x: number, _y: number, _z: number, _order: 'YXZ'): unknown => undefined }
   aspect: number
   private projectionUpdateCount = 0
   readonly children: Array<ThreeObject3D> = []
 
-  constructor(fov: number, aspect: number, _near: number, _far: number) {
-    this.fov = fov
+  constructor(_fov: number, aspect: number, _near: number, _far: number) {
     this.aspect = aspect
   }
 

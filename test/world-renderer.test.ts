@@ -55,6 +55,7 @@ import {
   CAMERA_FOV_DEGREES,
   CAMERA_NEAR_PLANE,
   RenderDistanceCullingErrorSchema,
+  RenderedChunkCountSchema,
   decodeRenderEntities,
   makeWorldRenderer,
   NO_DRAW_TARGET,
@@ -1959,6 +1960,16 @@ describe('entity meshes in the scene', () => {
   )
 
 describe('drawing', () => {
+  it.effect('accepts only nonnegative integer chunk counts', () =>
+    Effect.sync(() => {
+      for (const value of [0, 1, 100]) {
+        expect(Result.isSuccess(Schema.decodeUnknownResult(RenderedChunkCountSchema)(value))).toBe(true)
+      }
+      for (const value of [-1, 0.5, NaN, Infinity]) {
+        expect(Result.isFailure(Schema.decodeUnknownResult(RenderedChunkCountSchema)(value))).toBe(true)
+      }
+    }),
+  )
   it.effect('retains the post-processing plan supplied by the draw port', () =>
     Effect.gen(function* () {
       const three = makeFakeThree()
@@ -2002,26 +2013,6 @@ describe('drawing', () => {
       expect(three.meshes().filter((mesh) => three.scene().members().includes(mesh)).map(({ visible }) => visible))
         .toStrictEqual([true, false])
       expect(three.renderer().renderCalls()).toBe(1)
-    }),
-  )
-
-  it.effect('updates camera projection and culling with a validated runtime FOV', () =>
-    Effect.gen(function* () {
-      const three = makeFakeThree()
-      const renderer = yield* makeWorldRenderer(three, FAKE_CANVAS, { width: 100, height: 100 })
-      yield* renderer.setChunk(chunkKeyOf(chunkCoord(0, 0)), buildChunkGeometry([quad({ lx: 10, lz: -10 })]))
-      yield* renderer.draw(mirroredCameraState(poseAt(0, 0, 0, 0, 0)))
-      expect(yield* renderer.frameStatistics).toStrictEqual({ visibleChunks: 0, totalChunks: 1 })
-      const updates = three.camera().projectionUpdates()
-      yield* renderer.setFovDegrees(120)
-      expect(three.camera().fov).toBe(120)
-      expect(three.camera().projectionUpdates()).toBe(updates + 1)
-      yield* renderer.draw(mirroredCameraState(poseAt(0, 0, 0, 0, 0)))
-      expect(yield* renderer.frameStatistics).toStrictEqual({ visibleChunks: 1, totalChunks: 1 })
-      for (const value of [0, 180, -1, NaN, Infinity, '90']) {
-        expect(Result.isFailure(yield* Effect.result(renderer.setFovDegrees(value)))).toBe(true)
-      }
-      expect(three.camera().fov).toBe(120)
     }),
   )
 

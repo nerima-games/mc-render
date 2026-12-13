@@ -69,6 +69,7 @@ import {
   boundsFromPositions,
   preparePerspectiveFrustum,
 } from '../domain/frustum-culling.js'
+import { Brand, Effect, Ref, Result, Schema } from 'effect'
 import {
   CHUNK_SHADER_ATTRIBUTES,
   CHUNK_SHADER_UNIFORMS,
@@ -93,7 +94,6 @@ import {
   type RenderDistanceChunks,
   decodeChunkKey,
 } from '@nerima-games/mc-kernel'
-import { Effect, Ref, Result, Schema } from 'effect'
 import {
   type EntityRenderIdentifier,
   EntityRenderIdentifierSchema,
@@ -982,6 +982,18 @@ export type WorldRendererEntityModelDiagnostic = Readonly<{
   readonly issue: EntityModelResolutionIssue | EntityTextureResolutionIssue
 }>
 
+export type RenderedChunkCount = Brand.Branded<number, 'RenderedChunkCount'>
+const MIN_RENDERED_CHUNKS = 0
+export const RenderedChunkCountSchema: Schema.Codec<RenderedChunkCount, number> = Schema.Int
+  .check(Schema.isGreaterThanOrEqualTo(MIN_RENDERED_CHUNKS))
+  .pipe(Schema.brand('RenderedChunkCount'))
+
+export type FrameStatistics = Readonly<{ totalChunks: RenderedChunkCount; visibleChunks: RenderedChunkCount }>
+const FrameStatisticsSchema = Schema.Struct({
+  totalChunks: RenderedChunkCountSchema,
+  visibleChunks: RenderedChunkCountSchema,
+})
+
 /**
  * The renderer, as its owner holds it.
  *
@@ -991,8 +1003,7 @@ export type WorldRendererEntityModelDiagnostic = Readonly<{
  * one somebody eventually adds a light to.
  */
 export type WorldRenderer = DrawPort & {
-  readonly setFovDegrees: (value: unknown) => Effect.Effect<void, Schema.SchemaError>
-  readonly frameStatistics: Effect.Effect<Readonly<{ visibleChunks: number; totalChunks: number }> | undefined>
+  readonly frameStatistics: Effect.Effect<FrameStatistics | undefined>
   readonly enableUploadObservation?: () => void
   readonly readChunkUpload?: (key: ChunkKey) => Effect.Effect<ChunkUploadSnapshot | undefined>
   /** Canvas weather runtime. Call once per simulation frame. */
@@ -1203,10 +1214,6 @@ const safeAspect = (viewport: Viewport): number => {
   }
   return IDENTITY_ASPECT
 }
-
-const MIN_RUNTIME_FOV = 0
-const MAX_RUNTIME_FOV = 180
-const RuntimeFovSchema = Schema.Finite.check(Schema.isGreaterThan(MIN_RUNTIME_FOV), Schema.isLessThan(MAX_RUNTIME_FOV))
 
 type ResolvedWorldRendererSettings = Readonly<{
   readonly fovDegrees: number
@@ -1880,7 +1887,7 @@ export const makeWorldRenderer = <
     const { fovDegrees, nearPlane, farPlane, weatherCapacity, initialAspect, renderer, scene, camera, postProcessing, materials } =
       createRendererSurface()
 
-    const [chunks, viewportAspect, entities, entityModelDiagnostics, framesRendered, postProcessingChain, entityAnimationTimeSecs, frameStatistics, currentFov] = yield* Effect.all([
+    const [chunks, viewportAspect, entities, entityModelDiagnostics, framesRendered, postProcessingChain, entityAnimationTimeSecs, frameStatistics] = yield* Effect.all([
       Ref.make(new Map<ChunkKey, ChunkEntry<TGeometry>>()),
       Ref.make(initialAspect),
       Ref.make(new Map<string, EntityEntry>()),
@@ -1888,8 +1895,7 @@ export const makeWorldRenderer = <
       Ref.make(INITIAL_FRAMES_RENDERED),
       Ref.make<ReadonlyArray<PostProcessingStep>>([]),
       Ref.make(INITIAL_ENTITY_ANIMATION_TIME_SECONDS),
-      Ref.make<Readonly<{ visibleChunks: number; totalChunks: number }> | undefined>(undefined),
-      Ref.make(fovDegrees),
+      Ref.make<FrameStatistics | undefined>(undefined),
     ])
     const regionState: {
       camera: MirroredCameraState | undefined
@@ -2540,7 +2546,7 @@ export const makeWorldRenderer = <
         currentChunks: ReadonlyMap<ChunkKey, ChunkEntry<TGeometry>>,
         frustum: ReturnType<typeof preparePerspectiveFrustum>,
         mirrored: MirroredCameraState,
-      ): Result.Result<Readonly<{ visibleChunks: number; totalChunks: number }>, RenderDistanceCullingError> => {
+      ): Result.Result<FrameStatistics, RenderDistanceCullingError | Schema.SchemaError> => {
         const { renderDistance } = options
         let visibleChunks = 0
         for (const [key, entry] of currentChunks) {
@@ -2549,7 +2555,7 @@ export const makeWorldRenderer = <
           if (visible.success) { visibleChunks += CHUNK_COUNT_STEP }
         }
         ops.updateRegionVisibility(currentChunks, frustum, mirrored)
-        return Result.succeed({ totalChunks: currentChunks.size, visibleChunks })
+        return Schema.decodeUnknownResult(FrameStatisticsSchema)({ totalChunks: currentChunks.size, visibleChunks })
       },
 
       updateEntity: (entry: EntityEntry, entity: RenderEntity, visual: EntityVisualPlan): EntityEntry => {
@@ -2641,19 +2647,18 @@ export const makeWorldRenderer = <
         Effect.gen(function* drawFrame() {
           ops.applyCameraPose(mirrored)
           yield* (options.beforeDraw?.(mirrored) ?? Effect.void)
-          const [currentChunks, aspect, animationTime, currentEntities, fov] = yield* Effect.all([
+          const [currentChunks, aspect, animationTime, currentEntities] = yield* Effect.all([
             Ref.get(chunks),
             Ref.get(viewportAspect),
             Ref.get(entityAnimationTimeSecs),
             Ref.get(entities),
-            Ref.get(currentFov),
           ])
           const frustum = preparePerspectiveFrustum({
             aspect,
             camera: mirrored,
             farPlane,
             nearPlane,
-            verticalFovDegrees: fov,
+            verticalFovDegrees: fovDegrees,
           })
           const statistics = yield* Effect.fromResult(ops.updateChunkVisibility(currentChunks, frustum, mirrored))
           ops.updateTransparentSort(currentChunks, mirrored)
@@ -2700,12 +2705,6 @@ export const makeWorldRenderer = <
       setChunks: ops.setChunks,
       setEntityAnimationTimeSeconds: (seconds: AnimationSeconds) => Ref.set(entityAnimationTimeSecs, seconds),
       setEnvironment: ops.setEnvironment,
-      setFovDegrees: (value: unknown) => Effect.gen(function* () {
-        const fov = yield* Effect.fromResult(Schema.decodeUnknownResult(RuntimeFovSchema)(value))
-        yield* Ref.set(currentFov, fov)
-        camera.fov = fov
-        camera.updateProjectionMatrix()
-      }),
       setPostProcessingChain: (chain) => Ref.set(postProcessingChain, chain),
       syncEntities: ops.entitySync.syncEntities,
       syncEntityFrame: ops.entitySync.syncEntityFrame,
