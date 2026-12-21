@@ -1,5 +1,19 @@
 # @nerima-games/mc-render
 
+## 0.17.0
+
+### Minor Changes
+
+- Add chunk visibility statistics, a reduced-motion option, and default gamepad trigger bindings.
+
+- Add opt-in per-column geometry upload observations to renderer attachments.
+
+- Add held-tool presentation and spyglass view scaling with validated branded codecs and plain encoded host inputs.
+
+### Patch Changes
+
+- Update vulnerable Vite and semver dependencies.
+
 ## 0.16.0
 
 ### Minor Changes
