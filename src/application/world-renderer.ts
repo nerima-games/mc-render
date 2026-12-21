@@ -110,6 +110,7 @@ import {
   type EntityVisualPlan,
   planEntityVisual,
 } from './entity-visual-plan.js'
+import { type FovScaleEncoded, FovScaleSchema } from '../domain/held-tool-view.js'
 import {
   type MobAnimationInput,
   MobAnimationInputSchema,
@@ -342,6 +343,11 @@ const applyFovScale = (camera: ThreePerspectiveCamera, baseFov: number, scale: n
     camera.updateProjectionMatrix()
   }
   return Result.succeed(effectiveFov)
+}
+const applyValidatedFovScale = (camera: ThreePerspectiveCamera, baseFov: number, scale: number): Result.Result<number, FovError> => {
+  const decoded = Schema.decodeUnknownResult(FovScaleSchema)(scale)
+  if (Result.isFailure(decoded)) { return Result.fail({ kind: 'invalid-fov', value: scale }) }
+  return applyFovScale(camera, baseFov, decoded.success)
 }
 
 /**
@@ -1155,7 +1161,7 @@ export type WorldRendererOptions<
   /** Optional host-owned compositor; absent in headless and preview renders. */
   readonly postProcessing?: PostProcessingRendererFactory
   readonly beforeDraw?: ((camera: MirroredCameraState) => Effect.Effect<void, unknown>) | undefined
-  readonly readFovScale?: (() => number | undefined) | undefined
+  readonly readFovScale?: (() => FovScaleEncoded | undefined) | undefined
   /** Texture atlas used to draw dropped-item billboards; `null` leaves icon planes untextured. */
   readonly itemIconAtlasTexture?: TItemIconTexture | null
 }
@@ -1951,7 +1957,7 @@ export const makeWorldRenderer = <
       applyCameraFov: (): Result.Result<number, FovError> => {
         const scale = options.readFovScale?.()
         if (scale === undefined && !regionState.fovScaleActive) { return Result.succeed(fovDegrees) }
-        const result = applyFovScale(camera, fovDegrees, scale ?? DEFAULT_FOV_SCALE)
+        const result = applyValidatedFovScale(camera, fovDegrees, scale ?? DEFAULT_FOV_SCALE)
         if (Result.isSuccess(result)) { regionState.fovScaleActive = scale !== undefined && scale !== DEFAULT_FOV_SCALE }
         return result
       },

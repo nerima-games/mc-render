@@ -22,6 +22,7 @@ import {
   type RenderPresentationTexture,
   makeFirstPersonArmTextureData,
 } from './render-presentation-assets.js'
+import type { FovScaleEncoded, HeldToolViewEncoded } from '../domain/held-tool-view.js'
 import {
   type InteractionFrameInputEncoded,
   type InteractionRenderer,
@@ -69,7 +70,6 @@ import type {
   ThreeVector3,
 } from './three-surface.js'
 import { CHUNK_SHADER_UNIFORMS } from '../domain/chunk-shader.js'
-import type { HeldToolView } from '../domain/held-tool-view.js'
 import type { MirroredCameraState } from '../domain/camera-mirror.js'
 import { createHeldToolRenderer } from './held-tool-renderer.js'
 /**
@@ -99,8 +99,8 @@ const applyChunkShaderTime = (
 type ProductionWorldCoordinateEncoded = number
 
 export type ProductionFrame = AnimationClockInput & {
-  readonly fovScale?: number | undefined
-  readonly heldTool?: HeldToolView | undefined
+  readonly fovScale?: FovScaleEncoded | undefined
+  readonly heldTool?: HeldToolViewEncoded | undefined
   readonly deltaSecs: DeltaTimeSecs
   readonly cameraPosition: Readonly<{
     worldX: ProductionWorldCoordinateEncoded

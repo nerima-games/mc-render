@@ -294,7 +294,10 @@ it.effect('leaves an existing camera field of view alone when no scale is suppli
 it.effect('rejects an invalid scaled field of view', () =>
   Effect.gen(function* () {
     const three = makeFakeThree()
-    const renderer = yield* makeWorldRenderer(three, FAKE_CANVAS, VIEWPORT, { readFovScale: () => 0 })
+    let scale = 0
+    const renderer = yield* makeWorldRenderer(three, FAKE_CANVAS, VIEWPORT, { readFovScale: () => scale })
+    expect(Result.isFailure(yield* Effect.result(renderer.draw(mirroredCameraState(poseAt(0, 0, 0, 0, 0)))))).toBe(true)
+    scale = 3
     expect(Result.isFailure(yield* Effect.result(renderer.draw(mirroredCameraState(poseAt(0, 0, 0, 0, 0)))))).toBe(true)
     yield* renderer.dispose
   }))

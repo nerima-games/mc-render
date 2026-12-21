@@ -128,12 +128,12 @@ describe('makeProductionWorldRenderer (the shipped composition)', () => {
         THREE.LineBasicMaterial, THREE.PointsMaterial
       >(three, FAKE_CANVAS, VIEWPORT, new THREE.Texture(), { fovDegrees: 80 }, presentationSurface)
       const base = { ...makeAnimationClockInput(0, 0, 0), deltaSecs: decodeDelta(0), cameraPosition: { worldX: 0, worldY: 0, worldZ: 0 } }
-      yield* renderer.advanceFrame({ ...base, heldTool: { kind: 'spyglass', active: true }, fovScale: spyglassPresentation(true).fovScale })
+      yield* renderer.advanceFrame({ ...base, heldTool: { kind: 'spyglass', active: true }, fovScale: Result.getOrThrow(spyglassPresentation(true)).fovScale })
       yield* renderer.draw(mirroredCameraState(undefined))
       const group = three.camera().cameraObjects().find((object): object is THREE.Group => object instanceof THREE.Group && object.children.length === 2)
       expect(group?.children[1]?.visible).toBe(true)
       expect(three.camera().fov).toBe(8)
-      yield* renderer.advanceFrame({ ...base, heldTool: { kind: 'spyglass', active: false }, fovScale: spyglassPresentation(false).fovScale })
+      yield* renderer.advanceFrame({ ...base, heldTool: { kind: 'spyglass', active: false }, fovScale: Result.getOrThrow(spyglassPresentation(false)).fovScale })
       yield* renderer.draw(mirroredCameraState(undefined))
       expect(group?.children[1]?.visible).toBe(false)
       expect(three.camera().fov).toBe(80)

@@ -1,4 +1,4 @@
-import { HELD_TOOL_SIDE, type HeldToolView, heldToolPixels } from '../domain/held-tool-view.js'
+import { HELD_TOOL_SIDE, type HeldToolViewEncoded, heldToolPixels } from '../domain/held-tool-view.js'
 import {
   type PresentationBasicMaterial, type PresentationMaterial, type PresentationObject3D, RENDER_PRESENTATION_SIDE,
   type RenderPresentationSurface, makePresentationColor, makePresentationItemSize,
@@ -14,7 +14,7 @@ type HeldToolSurface<TTexture extends RenderPresentationTexture, TGeometry exten
     readonly NearestFilter: number
   }
 type AttributeSurface = Pick<RenderPresentationSurface, 'BufferAttribute'>
-type ToolFrame = Readonly<{ view: HeldToolView; spinRadians: number; effectiveFov: number; aspect: number }>
+type ToolFrame = Readonly<{ view: HeldToolViewEncoded; spinRadians: number; effectiveFov: number; aspect: number }>
 type ToolError = Readonly<{ kind: 'invalid-held-tool' }>
 type Rectangle = Readonly<{ left: number; right: number; top: number; bottom: number; depth: number }>
 type Dimensions = Readonly<{ halfWidth: number; halfHeight: number; depth: number }>
@@ -128,7 +128,7 @@ const clearVisibility = (resources: Resources): void => {
   resources.mask.object.visible = false
 }
 
-const setVisibility = (resources: Resources, view: HeldToolView): void => {
+const setVisibility = (resources: Resources, view: HeldToolViewEncoded): void => {
   resources.item.object.visible = view.kind !== 'none' && (view.kind !== 'spyglass' || !view.active)
   resources.mask.object.visible = view.kind === 'spyglass' && view.active
 }

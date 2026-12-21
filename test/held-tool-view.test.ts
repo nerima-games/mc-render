@@ -34,6 +34,10 @@ describe('held tool presentation', () => {
     expect(Result.isFailure(heldToolPixels({ kind: 'clock', clock: { kind: 'time', dayFraction: 2 } }, 0))).toBe(true)
     expect(Result.isFailure(heldToolPixels({ kind: 'none' }, Number.NaN))).toBe(true)
     expect(Result.isSuccess(heldToolPixels({ kind: 'compass', compass: { kind: 'spinning' } }, 1))).toBe(true)
+    expect(Result.isFailure(heldToolPixels(null, 0))).toBe(true)
+    expect(Result.isFailure(heldToolPixels({ kind: 'compass', compass: { kind: 'target', bearingRadians: Infinity } }, 0))).toBe(true)
+    expect(Result.isFailure(heldToolPixels({ kind: 'map', map: { ...map, dimension: 5 }, player: { x: 0, z: 0 } }, 0))).toBe(true)
+    expect(Result.isFailure(heldToolPixels({ kind: 'map', map: { ...map, scale: 5 }, player: { x: 0, z: 0 } }, 0))).toBe(true)
   })
 
   it('does not draw an off-map player marker', () => {
@@ -50,7 +54,8 @@ describe('held tool presentation', () => {
   })
 
   it('restores the neutral spyglass settings', () => {
-    expect(spyglassPresentation(true)).toEqual({ fovScale: 0.1, sensitivityScale: 0.1, vignette: true })
-    expect(spyglassPresentation(false)).toEqual({ fovScale: 1, sensitivityScale: 1, vignette: false })
+    expect(Result.getOrThrow(spyglassPresentation(true))).toEqual({ fovScale: 0.1, sensitivityScale: 0.1, vignette: true })
+    expect(Result.getOrThrow(spyglassPresentation(false))).toEqual({ fovScale: 1, sensitivityScale: 1, vignette: false })
+    expect(Result.isFailure(spyglassPresentation(null))).toBe(true)
   })
 })
