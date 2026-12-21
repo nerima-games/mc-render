@@ -24,7 +24,8 @@ const TEST_FAR = 100
 const TEST_CLEAR_COLOR = 0x6988aa
 const SETTINGS = { CLEAR_COLOR: TEST_CLEAR_COLOR, FAR: TEST_FAR, FOUR: TEST_FOUR, FOV: TEST_FOV, HEIGHT: TEST_HEIGHT, NEAR: TEST_NEAR, ONE: TEST_ONE, SEVEN: TEST_SEVEN, SIDE: TEST_SIDE, TWO: TEST_TWO, WIDTH: TEST_WIDTH, ZERO: TEST_ZERO }
 
-test('held map remains pixel-identical across five repeated captures', async ({ page }) => {
+for (const kind of ['map', 'compass', 'clock', 'spyglass'] as const) {
+test(`held ${kind} remains pixel-identical across five repeated captures`, async ({ page }) => {
   await page.goto('http://127.0.0.1:5182/apps/shader-probe/')
   await page.evaluate(async (settings) => {
     const { CLEAR_COLOR, FAR, FOV, FOUR, HEIGHT, NEAR, ONE, SEVEN, SIDE, TWO, WIDTH, ZERO } = settings
@@ -64,7 +65,13 @@ test('held map remains pixel-identical across five repeated captures', async ({ 
         if (index % SEVEN === ZERO) { return null }
         return FOUR + index % FOUR
       })
-      const view = { kind: 'map', map: { center: { x: ZERO, z: ZERO }, dimension: 'overworld', pixels, scale: ZERO }, player: { x: ONE, z: TWO }, playerDimension: 'overworld' }
+      const views = {
+        clock: { clock: { dayFraction: 0.25, kind: 'time' }, kind: 'clock' },
+        compass: { compass: { bearingRadians: ONE, kind: 'target' }, kind: 'compass' },
+        map: { kind: 'map', map: { center: { x: ZERO, z: ZERO }, dimension: 'overworld', pixels, scale: ZERO }, player: { x: ONE, z: TWO }, playerDimension: 'overworld' },
+        spyglass: { active: true, kind: 'spyglass' },
+      }
+      const view = views[settings.kind]
       const renderHeldMap = () => {
         held.update({ aspect: WIDTH / HEIGHT, effectiveFov: FOV, spinRadians: ZERO, view })
         renderer.render(scene, camera)
@@ -73,9 +80,11 @@ test('held map remains pixel-identical across five repeated captures', async ({ 
       renderHeldMap()
     }
     prepareScene()
-  }, SETTINGS)
+  }, { ...SETTINGS, kind })
   const canvas = page.locator('canvas')
-  expect(await page.evaluate(() => Reflect.get(globalThis, 'countColors')())).toBeGreaterThan(MIN_COLOR_COUNT)
+  const colors = await page.evaluate(() => Reflect.get(globalThis, 'countColors')())
+  if (kind === 'spyglass') { expect(colors).toBeGreaterThan(TEST_ONE) }
+  else { expect(colors).toBeGreaterThan(MIN_COLOR_COUNT) }
   const reference = await canvas.screenshot()
   const compare = async (count: number): Promise<void> => {
     if (count === CAPTURE_COUNT) { return }
@@ -85,3 +94,4 @@ test('held map remains pixel-identical across five repeated captures', async ({ 
   }
   await compare(FIRST_CAPTURE)
 })
+}

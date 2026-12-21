@@ -50,7 +50,11 @@ describe('held tool presentation', () => {
     const pixels = Array.from({ length: HELD_TOOL_SIDE ** 2 }, () => null)
     const view = { kind: 'map' as const, map: { center: { x: 0, z: 0 }, dimension: 'overworld', pixels, scale: 0 }, player: { x: 0, z: 0 } }
     expect(Result.getOrThrow(heldToolPixels(view, 0)).every((value) => value === 0)).toBe(true)
-    expect(Result.getOrThrow(heldToolPixels({ ...view, playerDimension: 'the_nether' }, 0)).every((value) => value === 0)).toBe(true)
+    expect(Result.getOrThrow(heldToolPixels({ ...view, playerDimension: 'nether' }, 0)).every((value) => value === 0)).toBe(true)
+    for (const dimension of ['', 'Overworld!!', 'the_nether']) {
+      expect(Result.isFailure(heldToolPixels({ ...view, playerDimension: dimension }, 0))).toBe(true)
+      expect(Result.isFailure(heldToolPixels({ ...view, map: { ...view.map, dimension } }, 0))).toBe(true)
+    }
   })
 
   it('restores the neutral spyglass settings', () => {

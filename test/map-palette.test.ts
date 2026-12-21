@@ -1,6 +1,6 @@
 import { describe, expect, it } from '@effect/vitest'
-import { Result } from 'effect'
-import { MAP_BASE_COLORS, MAP_SHADE_MULTIPLIERS, mapPixel, mapPixelRgba } from '../src/domain/map-palette'
+import { Result, Schema } from 'effect'
+import { MAP_BASE_COLORS, MAP_SHADE_MULTIPLIERS, MapPixelErrorSchema, MapPixelSchema, MapRgbaSchema, mapPixel, mapPixelRgba } from '../src/domain/map-palette'
 
 describe('map palette', () => {
   it('decodes the documented colors and all four shades', () => {
@@ -18,5 +18,13 @@ describe('map palette', () => {
     for (const value of [-1, 248, 255, 256, 1.5, NaN, Infinity, '4']) {
       expect(Result.isFailure(mapPixel(value))).toBe(true)
     }
+  })
+
+  it('exposes codecs for palette values, color channels, and errors', () => {
+    expect(Result.isSuccess(Schema.decodeUnknownResult(MapPixelSchema)(247))).toBe(true)
+    expect(Result.isFailure(Schema.decodeUnknownResult(MapPixelSchema)(248))).toBe(true)
+    expect(Result.isSuccess(Schema.decodeUnknownResult(MapRgbaSchema)([0, 1, 2, 255]))).toBe(true)
+    expect(Result.isFailure(Schema.decodeUnknownResult(MapRgbaSchema)([0, 1, 2, 256]))).toBe(true)
+    expect(Result.isSuccess(Schema.decodeUnknownResult(MapPixelErrorSchema)({ kind: 'invalid-map-pixel', value: 248 }))).toBe(true)
   })
 })

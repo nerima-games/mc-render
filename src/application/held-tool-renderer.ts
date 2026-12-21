@@ -19,7 +19,8 @@ type ToolError = Readonly<{ kind: 'invalid-held-tool' }>
 type Rectangle = Readonly<{ left: number; right: number; top: number; bottom: number; depth: number }>
 type Dimensions = Readonly<{ halfWidth: number; halfHeight: number; depth: number }>
 type ItemResource = Readonly<{ object: PresentationObject3D; geometry: ThreeBufferGeometry; material: PresentationMaterial }>
-type Resources = Readonly<{ object: PresentationObject3D; item: ItemResource; mask: ItemResource; data: Uint8Array; texture: MutableTexture }>
+type MapView = Extract<HeldToolViewEncoded, { kind: 'map' }>
+type Resources = { object: PresentationObject3D; item: ItemResource; mask: ItemResource; data: Uint8Array; texture: MutableTexture; mapCache: MapView | undefined }
 
 const ZERO = 0
 const ONE = 1
@@ -53,11 +54,19 @@ const curtainPoint = (angle: number, bounds: Dimensions): readonly [number, numb
   return [x * radius, y * radius, x * distance, y * distance]
 }
 
+const curtainAngles = (bounds: Dimensions): number[] => {
+  const corner = Math.atan2(bounds.halfHeight, bounds.halfWidth)
+  const angles = Array.from({ length: SEGMENTS }, (_unused, index) => index * Math.PI * TWO / SEGMENTS)
+  angles.push(corner, Math.PI - corner, Math.PI + corner, Math.PI * TWO - corner)
+  angles.sort((left, right) => left - right)
+  return angles
+}
+
 const curtain = (bounds: Dimensions): Float32Array => {
   const vertices: number[] = []
-  for (let index = ZERO; index < SEGMENTS; index += ONE) {
-    const first = index * Math.PI * TWO / SEGMENTS
-    const second = (index + ONE) * Math.PI * TWO / SEGMENTS
+  const angles = curtainAngles(bounds)
+  for (const [index, first] of angles.entries()) {
+    const second = angles[index + ONE] ?? Math.PI * TWO
     const [innerX, innerY, outerX, outerY] = curtainPoint(first, bounds)
     const [nextInnerX, nextInnerY, nextOuterX, nextOuterY] = curtainPoint(second, bounds)
     vertices.push(innerX, innerY, bounds.depth, outerX, outerY, bounds.depth, nextOuterX, nextOuterY, bounds.depth,
@@ -105,7 +114,7 @@ const makeResources = <TTexture extends RenderPresentationTexture, TGeometry ext
   object.add(item.object, mask.object)
   item.object.visible = false
   mask.object.visible = false
-  return { data, item, mask, object, texture }
+  return { data, item, mapCache: undefined, mask, object, texture }
 }
 
 const updateGeometry = (surface: AttributeSurface, resources: Resources, dimensions: Dimensions): void => {
@@ -138,12 +147,41 @@ const uploadPixels = (resources: Resources, pixels: Uint8Array): void => {
   resources.texture.needsUpdate = true
 }
 
+const samePixels = (left: ReadonlyArray<number | null>, right: ReadonlyArray<number | null>): boolean => {
+  if (!Array.isArray(right) || left.length !== right.length) { return false }
+  for (let index = ZERO; index < left.length; index += ONE) {
+    if (left[index] !== right[index]) { return false }
+  }
+  return true
+}
+
+const sameMap = (cached: MapView | undefined, view: HeldToolViewEncoded): boolean => {
+  if (cached === undefined || view?.kind !== 'map' || !view.map || !view.player || !view.map.center) { return false }
+  return cached.map.dimension === view.map.dimension && cached.playerDimension === view.playerDimension &&
+    cached.map.scale === view.map.scale && cached.map.center.x === view.map.center.x && cached.map.center.z === view.map.center.z &&
+    cached.player.x === view.player.x && cached.player.z === view.player.z && samePixels(cached.map.pixels, view.map.pixels)
+}
+
+const rememberMap = (view: HeldToolViewEncoded): MapView | undefined => {
+  if (view.kind !== 'map') { return undefined }
+  return { ...view, map: { ...view.map, center: { ...view.map.center }, pixels: [...view.map.pixels] }, player: { ...view.player } }
+}
+
+const updatePixels = (resources: Resources, frame: ToolFrame): Result.Result<void, ToolError> => {
+  if (!sameMap(resources.mapCache, frame.view) || !Number.isFinite(frame.spinRadians)) {
+    const pixels = heldToolPixels(frame.view, frame.spinRadians)
+    if (Result.isFailure(pixels)) { resources.mapCache = undefined; return Result.fail(pixels.failure) }
+    uploadPixels(resources, pixels.success)
+    resources.mapCache = rememberMap(frame.view)
+  }
+  return Result.succeed(undefined)
+}
+
 const updateResources = (surface: AttributeSurface, resources: Resources, frame: ToolFrame): Result.Result<void, ToolError> => {
   clearVisibility(resources)
-  const pixels = heldToolPixels(frame.view, frame.spinRadians)
-  if (Result.isFailure(pixels)) { return Result.fail(pixels.failure) }
+  const updated = updatePixels(resources, frame)
+  if (Result.isFailure(updated)) { return Result.fail(updated.failure) }
   if (!validFrame(frame)) { return Result.fail({ kind: 'invalid-held-tool' }) }
-  uploadPixels(resources, pixels.success)
   updateGeometry(surface, resources, dimensionsFor(frame))
   setVisibility(resources, frame.view)
   return Result.succeed(undefined)

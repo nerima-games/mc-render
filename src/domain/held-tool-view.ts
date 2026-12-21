@@ -1,19 +1,21 @@
 import { Brand, Result, Schema } from 'effect'
 import type { InteractionRadians, InteractionUnitValue } from './interaction-visuals.js'
-import { type MapPixel, mapPixelRgba } from './map-palette.js'
+import { type MapPixel, MapPixelSchema, mapPixelRgba } from './map-palette.js'
+import type { Dimension } from '@nerima-games/mc-kernel'
+import { RenderEnvironmentDimensionSchema } from './render-environment.js'
 
 const SCHEMA_ZERO = 0
 export type HeldToolCoordinate = Brand.Branded<number, 'HeldToolCoordinate'>
-export type HeldToolDimension = Brand.Branded<string, 'HeldToolDimension'>
+export type HeldToolDimension = Dimension
 export type HeldToolMapScale = Brand.Branded<number, 'HeldToolMapScale'>
-export type HeldToolMapPixel = Brand.Branded<number, 'HeldToolMapPixel'>
+export type HeldToolMapPixel = MapPixel
 export type HeldToolRadians = Brand.Branded<number, 'HeldToolRadians'>
 export type FovScale = Brand.Branded<number, 'FovScale'>
 export type SensitivityScale = Brand.Branded<number, 'SensitivityScale'>
 export const HeldToolCoordinateSchema: Schema.Codec<HeldToolCoordinate, number> = Schema.Finite.pipe(Schema.brand('HeldToolCoordinate'))
-export const HeldToolDimensionSchema: Schema.Codec<HeldToolDimension, string> = Schema.String.pipe(Schema.brand('HeldToolDimension'))
+export const HeldToolDimensionSchema: Schema.Codec<HeldToolDimension> = RenderEnvironmentDimensionSchema
 export const HeldToolMapScaleSchema: Schema.Codec<HeldToolMapScale, number> = Schema.Int.check(Schema.isBetween({ maximum: 4, minimum: 0 })).pipe(Schema.brand('HeldToolMapScale'))
-export const HeldToolMapPixelSchema: Schema.Codec<HeldToolMapPixel, number> = Schema.Int.check(Schema.isBetween({ maximum: 247, minimum: 0 })).pipe(Schema.brand('HeldToolMapPixel'))
+export const HeldToolMapPixelSchema: Schema.Codec<HeldToolMapPixel, number> = MapPixelSchema
 export const HeldToolRadiansSchema: Schema.Codec<HeldToolRadians, number> = Schema.Finite.pipe(Schema.brand('HeldToolRadians'))
 export const HeldToolBearingSchema: Schema.Codec<InteractionRadians, number> = Schema.Finite.pipe(Schema.brand('InteractionRadians'))
 export const HeldToolDayFractionSchema: Schema.Codec<InteractionUnitValue, number> = Schema.Finite.check(Schema.isBetween({ maximum: 1, minimum: 0 })).pipe(Schema.brand('InteractionUnitValue'))
@@ -29,7 +31,7 @@ export type HeldToolView =
   | Readonly<{ kind: 'spyglass'; active: boolean }>
 type HeldToolViewInput =
   | Readonly<{ kind: 'none' }>
-  | Readonly<{ kind: 'map'; map: Readonly<{ center: PointInput; dimension?: string | undefined; scale: number; pixels: ReadonlyArray<number | null> }>; player: PointInput; playerDimension?: string | undefined }>
+  | Readonly<{ kind: 'map'; map: Readonly<{ center: PointInput; dimension?: Dimension | undefined; scale: number; pixels: ReadonlyArray<number | null> }>; player: PointInput; playerDimension?: Dimension | undefined }>
   | Readonly<{ kind: 'compass'; compass: Readonly<{ kind: 'target'; bearingRadians: number }> | Readonly<{ kind: 'spinning' }> }>
   | Readonly<{ kind: 'clock'; clock: Readonly<{ kind: 'time'; dayFraction: number }> | Readonly<{ kind: 'spinning' }> }>
   | Readonly<{ kind: 'spyglass'; active: boolean }>
@@ -129,7 +131,7 @@ const paintMap = (data: Uint8Array, view: MapView): Result.Result<void, HeldTool
   if (view.map.pixels.length !== PIXELS) { return Result.fail(invalid()) }
   let index = ZERO
   for (const pixel of view.map.pixels) {
-    if (pixel !== null) { data.set(mapPixelRgba(Brand.nominal<MapPixel>()(pixel)), index * CHANNELS) }
+    if (pixel !== null) { data.set(mapPixelRgba(pixel), index * CHANNELS) }
     index += ONE
   }
   if (view.playerDimension !== undefined && view.playerDimension === view.map.dimension) { paintMarker(data, view) }

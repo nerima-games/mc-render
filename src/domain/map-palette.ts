@@ -1,4 +1,4 @@
-import { Brand, Result } from 'effect'
+import { Brand, Result, Schema } from 'effect'
 
 export type MapPixel = Brand.Branded<number, 'MapPixel'>
 export type MapRgba = readonly [number, number, number, number]
@@ -88,17 +88,26 @@ const SHADE_INDEX_LOW = 0
 const SHADE_INDEX_NORMAL = 1
 const SHADE_INDEX_HIGH = 2
 const FIRST_PIXEL = 0
+const ONE = 1
 const GREEN_INDEX = 1
 const BLUE_INDEX = 2
 const ALPHA_OPAQUE = 255
+export const MapPixelSchema: Schema.Codec<MapPixel, number> = Schema.Int.check(Schema.isBetween({ maximum: MAP_BASE_COLORS.length * SHADE_COUNT - ONE, minimum: FIRST_PIXEL })).pipe(Schema.brand('MapPixel'))
+const MapChannelSchema: Schema.Codec<number> = Schema.Int.check(Schema.isBetween({ maximum: BYTE_MASK, minimum: FIRST_PIXEL }))
+export const MapRgbaSchema: Schema.Codec<MapRgba> = Schema.Tuple([MapChannelSchema, MapChannelSchema, MapChannelSchema, MapChannelSchema])
+export const MapPixelErrorSchema: Schema.Codec<MapPixelError> = Schema.Struct({ kind: Schema.Literal('invalid-map-pixel'), value: Schema.Unknown })
+export type MapPixelEncoded = Schema.Codec.Encoded<typeof MapPixelSchema>
+export type MapRgbaEncoded = Schema.Codec.Encoded<typeof MapRgbaSchema>
+export type MapPixelErrorEncoded = Schema.Codec.Encoded<typeof MapPixelErrorSchema>
 const TRANSPARENT: MapRgba = [FIRST_PIXEL, FIRST_PIXEL, FIRST_PIXEL, FIRST_PIXEL]
 export const MAP_SHADE_MULTIPLIERS: readonly [number, number, number, number] = [SHADE_LOW, SHADE_NORMAL, SHADE_HIGH, SHADE_LOWEST]
 
 export const mapPixel = (value: unknown): Result.Result<MapPixel, MapPixelError> => {
-  if (typeof value !== 'number' || !Number.isInteger(value) || value < FIRST_PIXEL || value >= MAP_BASE_COLORS.length * SHADE_COUNT) {
+  const decoded = Schema.decodeUnknownResult(MapPixelSchema)(value)
+  if (Result.isFailure(decoded)) {
     return Result.fail({ kind: 'invalid-map-pixel', value })
   }
-  return Result.succeed(Brand.nominal<MapPixel>()(value))
+  return Result.succeed(decoded.success)
 }
 
 const shadeFor = (pixel: MapPixel): number => {

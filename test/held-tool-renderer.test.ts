@@ -1,0 +1,73 @@
+import { describe, expect, it } from '@effect/vitest'
+import { Result } from 'effect'
+import * as THREE from 'three'
+import { createHeldToolRenderer } from '../src/application/held-tool-renderer'
+
+const surface = { ...THREE, BufferGeometry: class extends THREE.BufferGeometry<THREE.NormalBufferAttributes> {} }
+const frame = { aspect: 1, effectiveFov: 75, spinRadians: 0 }
+
+const inside = (vertices: Float32Array, x: number, y: number): boolean => {
+  for (let i = 0; i < vertices.length; i += 9) {
+    const ax = vertices[i] ?? 0; const ay = vertices[i + 1] ?? 0
+    const bx = vertices[i + 3] ?? 0; const by = vertices[i + 4] ?? 0
+    const cx = vertices[i + 6] ?? 0; const cy = vertices[i + 7] ?? 0
+    const a = (bx - ax) * (y - ay) - (by - ay) * (x - ax)
+    const b = (cx - bx) * (y - by) - (cy - by) * (x - bx)
+    const c = (ax - cx) * (y - cy) - (ay - cy) * (x - cx)
+    if ((a >= 0 && b >= 0 && c >= 0) || (a <= 0 && b <= 0 && c <= 0)) { return true }
+  }
+  return false
+}
+
+describe('held tool renderer', () => {
+  it('covers every sampled point outside the aperture at landscape and portrait aspect ratios', () => {
+    for (const aspect of [1, 4 / 3, 16 / 9, 21 / 9, 844 / 390, 390 / 844]) {
+      const renderer = createHeldToolRenderer(surface)
+      expect(Result.isSuccess(renderer.update({ ...frame, aspect, view: { kind: 'spyglass', active: true } }))).toBe(true)
+      const group = renderer.object as THREE.Group
+      const mask = group.children[1] as THREE.Mesh<THREE.BufferGeometry>
+      const vertices = mask.geometry.getAttribute('position').array as Float32Array
+      const height = Math.tan(75 * Math.PI / 360) * 0.2
+      const width = height * aspect
+      const radius = Math.min(width, height) * 0.82
+      let uncovered = 0
+      for (let row = 0; row < 160; row += 1) {
+        for (let column = 0; column < 160; column += 1) {
+          const x = ((column + 0.5) / 160 * 2 - 1) * width
+          const y = ((row + 0.5) / 160 * 2 - 1) * height
+          if (Math.hypot(x, y) >= radius && !inside(vertices, x, y)) { uncovered += 1 }
+        }
+      }
+      expect(uncovered).toBe(0)
+      renderer.dispose()
+    }
+  })
+
+  it('reuses unchanged map pixels and detects mutations, invalid input, and tool changes', () => {
+    const renderer = createHeldToolRenderer(surface)
+    const pixels: Array<number | null> = Array.from({ length: 128 * 128 }, () => null)
+    const view = { kind: 'map' as const, map: { center: { x: 0, z: 0 }, dimension: 'overworld' as const, pixels, scale: 0 }, player: { x: 0, z: 0 }, playerDimension: 'overworld' as const }
+    const group = renderer.object as THREE.Group
+    const item = group.children[0] as THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>
+    const texture = item.material.map as THREE.DataTexture
+    expect(Result.isSuccess(renderer.update({ ...frame, view }))).toBe(true)
+    const { version } = texture
+    expect(Result.isSuccess(renderer.update({ ...frame, view }))).toBe(true)
+    expect(texture.version).toBe(version)
+    expect(Result.isFailure(Reflect.apply(renderer.update, undefined, [{ ...frame, view: { ...view, map: { ...view.map, pixels: null } } }]))).toBe(true)
+    expect(Result.isSuccess(renderer.update({ ...frame, view }))).toBe(true)
+    expect(Result.isFailure(renderer.update({ ...frame, view: { ...view, map: { ...view.map, pixels: [] } } }))).toBe(true)
+    expect(Result.isSuccess(renderer.update({ ...frame, view }))).toBe(true)
+    pixels[0] = 6
+    expect(Result.isSuccess(renderer.update({ ...frame, view }))).toBe(true)
+    expect(texture.version).toBe(version + 3)
+    pixels[0] = 248
+    expect(Result.isFailure(renderer.update({ ...frame, view }))).toBe(true)
+    pixels[0] = 6
+    expect(Result.isSuccess(renderer.update({ ...frame, view }))).toBe(true)
+    expect(Result.isFailure(renderer.update({ ...frame, spinRadians: NaN, view }))).toBe(true)
+    expect(Result.isSuccess(renderer.update({ ...frame, view: { kind: 'none' } }))).toBe(true)
+    expect(Result.isSuccess(renderer.update({ ...frame, view }))).toBe(true)
+    renderer.dispose()
+  })
+})
