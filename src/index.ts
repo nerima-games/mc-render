@@ -47,6 +47,8 @@
 // Block-name keyed per-face texture assignments and animation frames.
 export * from './domain/block-texture-map.js'
 export * from './domain/item-icon-map.js'
+export * from './domain/map-palette.js'
+export * from './domain/held-tool-view.js'
 export {
   AnimationClockInputSchema,
   AnimationClockInputErrorSchema,

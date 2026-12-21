@@ -26,6 +26,7 @@ import {
   type RenderPresentationTexture,
 } from '../src/application/render-presentation-assets'
 import { ATLAS_TILE_COUNT } from '../src/domain/texture-atlas'
+import { createHeldToolRenderer } from '../src/application/held-tool-renderer'
 
 type FakeTexture = RenderPresentationTexture & Readonly<{ name: string }>
 
@@ -163,6 +164,36 @@ class FakeSurface implements RenderPresentationSurface<FakeTexture, FakeGeometry
   readonly LineSegments = FakeMesh
   readonly Points = FakeMesh
 }
+
+it('shows the current held tool and clears the vignette on release or missing data', () => {
+  class DataTexture {
+    readonly isTexture = true as const
+    readonly name = 'held-tool'
+    readonly data: Uint8Array
+    needsUpdate = false
+    generateMipmaps = true
+    magFilter = 0
+    minFilter = 0
+    disposed = false
+    constructor(data: Uint8Array, _width: number, _height: number) { this.data = data }
+    dispose(): void { this.disposed = true }
+  }
+  const surface = Object.assign(new FakeSurface(), { DataTexture, NearestFilter: 1 })
+  const renderer = createHeldToolRenderer(surface)
+  const object = renderer.object as FakeObject
+  const item = object.children[0] as FakeMesh
+  const mask = object.children[1] as FakeMesh
+  expect(Result.isSuccess(renderer.update({ view: { kind: 'spyglass', active: false }, spinRadians: 0, effectiveFov: 75, aspect: 1 }))).toBe(true)
+  expect([item.visible, mask.visible]).toEqual([true, false])
+  expect(Result.isSuccess(renderer.update({ view: { kind: 'spyglass', active: true }, spinRadians: 0, effectiveFov: 7.5, aspect: 1 }))).toBe(true)
+  expect([item.visible, mask.visible]).toEqual([false, true])
+  expect(Result.isFailure(renderer.update({ view: { kind: 'none' }, spinRadians: Number.NaN, effectiveFov: 75, aspect: 1 }))).toBe(true)
+  expect([item.visible, mask.visible]).toEqual([false, false])
+  expect(Result.isFailure(renderer.update({ view: { kind: 'none' }, spinRadians: 0, effectiveFov: 0, aspect: 1 }))).toBe(true)
+  expect(Result.isSuccess(renderer.update({ view: { kind: 'none' }, spinRadians: 0, effectiveFov: 75, aspect: 1 }))).toBe(true)
+  expect([item.visible, mask.visible]).toEqual([false, false])
+  renderer.dispose()
+})
 
 const FULL_CUBE = {
   boxes: [{ min: { x: 0, y: 0, z: 0 }, max: { x: 1, y: 1, z: 1 } }],

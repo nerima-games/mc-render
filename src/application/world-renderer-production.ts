@@ -5,6 +5,12 @@ import {
   animationTimeSeconds,
 } from '../domain/animation-clock.js'
 import {
+  CAMERA_FOV_DEGREES,
+  type WorldRenderer,
+  type WorldRendererOptions,
+  makeWorldRenderer,
+} from './world-renderer.js'
+import {
   DEFAULT_DIMENSION,
   type RenderEnvironmentPlan,
 } from '../domain/render-environment.js'
@@ -62,13 +68,10 @@ import type {
   ThreeUniform,
   ThreeVector3,
 } from './three-surface.js'
-import {
-  type WorldRenderer,
-  type WorldRendererOptions,
-  makeWorldRenderer,
-} from './world-renderer.js'
 import { CHUNK_SHADER_UNIFORMS } from '../domain/chunk-shader.js'
+import type { HeldToolView } from '../domain/held-tool-view.js'
 import type { MirroredCameraState } from '../domain/camera-mirror.js'
+import { createHeldToolRenderer } from './held-tool-renderer.js'
 /**
  * Production renderer composition.
  *
@@ -96,6 +99,8 @@ const applyChunkShaderTime = (
 type ProductionWorldCoordinateEncoded = number
 
 export type ProductionFrame = AnimationClockInput & {
+  readonly fovScale?: number | undefined
+  readonly heldTool?: HeldToolView | undefined
   readonly deltaSecs: DeltaTimeSecs
   readonly cameraPosition: Readonly<{
     worldX: ProductionWorldCoordinateEncoded
@@ -140,10 +145,17 @@ type UpdatablePresentationTexture = RenderPresentationTexture & {
 type ProductionPresentation<TTexture extends RenderPresentationTexture> = Readonly<{
   armTexture: TTexture & UpdatablePresentationTexture
   interaction: InteractionRenderer
+  heldTool: ReturnType<typeof createHeldToolRenderer>
   sky: SkyRenderer
 }>
 
 const ZERO = 0
+const ONE = 1
+const TICKS_PER_SECOND = 20
+const presentationAspect = (viewport: Viewport): number => {
+  if (viewport.width > ZERO && viewport.height > ZERO) { return viewport.width / viewport.height }
+  return ONE
+}
 
 const IDLE_INTERACTION_FRAME: InteractionFrameInputEncoded = {
   action: 'idle',
@@ -190,6 +202,7 @@ const createProductionPresentation = <
   armTexture.needsUpdate = true
   return {
     armTexture,
+    heldTool: createHeldToolRenderer(surface),
     interaction: createInteractionRenderer(surface, { arm: armTexture, heldItem: atlasTexture }),
     sky: createSkyRenderer(surface),
   }
@@ -202,10 +215,12 @@ const drawProductionPresentation = <TTexture extends RenderPresentationTexture>(
     dimension: Dimension
     frame: ProductionFrame | undefined
     reducedMotion: boolean | undefined
+    fovDegrees: number
+    aspect: number
   }>,
 ): Effect.Effect<void, unknown> =>
   Effect.gen(function* updatePresentationFrame() {
-    const { camera, dimension, frame, reducedMotion } = input
+    const { camera, dimension, frame, reducedMotion, fovDegrees, aspect } = input
     const currentFrame = frame ?? INITIAL_FRAME
     const { timeOfDayTicks } = currentFrame
     yield* Effect.fromResult(presentation.sky.update({
@@ -227,19 +242,22 @@ const drawProductionPresentation = <TTexture extends RenderPresentationTexture>(
       ...interaction,
       reducedMotion: reducedMotion ?? interaction.reducedMotion,
     }))
+    yield* Effect.fromResult(presentation.heldTool.update({ aspect, effectiveFov: fovDegrees * (frame?.fovScale ?? ONE), spinRadians: currentFrame.simulationTick / TICKS_PER_SECOND, view: frame?.heldTool ?? { kind: 'none' } }))
   })
 
 const makeBeforeDraw = (
   presentation: ProductionPresentation<RenderPresentationTexture> | undefined,
   readFrame: () => ProductionFrame | undefined,
-  settings: Readonly<{ readDimension: () => Dimension; reducedMotion: boolean | undefined }>,
+  settings: Readonly<{ readDimension: () => Dimension; reducedMotion: boolean | undefined; fovDegrees: number; readAspect: () => number }>,
 ): WorldRendererOptions['beforeDraw'] => {
   if (!presentation) {
     return undefined
   }
   return (camera) => drawProductionPresentation(presentation, {
+    aspect: settings.readAspect(),
     camera,
     dimension: settings.readDimension(),
+    fovDegrees: settings.fovDegrees,
     frame: readFrame(),
     reducedMotion: settings.reducedMotion,
   })
@@ -256,6 +274,7 @@ const attachPresentation = <TTexture extends RenderPresentationTexture>(
     yield* renderer.attachSceneObject(presentation.sky.sceneObject)
     yield* renderer.attachSceneObject(presentation.interaction.sceneObject)
     yield* renderer.attachCameraObject(presentation.interaction.cameraObject)
+    yield* renderer.attachCameraObject(presentation.heldTool.object)
   })
 }
 
@@ -270,6 +289,7 @@ const detachPresentation = <TTexture extends RenderPresentationTexture>(
     yield* renderer.detachSceneObject(presentation.sky.sceneObject)
     yield* renderer.detachSceneObject(presentation.interaction.sceneObject)
     yield* renderer.detachCameraObject(presentation.interaction.cameraObject)
+    yield* renderer.detachCameraObject(presentation.heldTool.object)
   })
 }
 
@@ -279,6 +299,7 @@ const disposePresentation = (presentation: ProductionPresentation<RenderPresenta
   }
   presentation.sky.dispose()
   presentation.interaction.dispose()
+  presentation.heldTool.dispose()
   presentation.armTexture.dispose()
 }
 
@@ -333,6 +354,7 @@ export const makeProductionWorldRenderer = <
   RendererMaterialPolicyError | ParticlePoolInputError | Schema.SchemaError
 > => {
   let initialDimension = DEFAULT_DIMENSION
+  let aspect = presentationAspect(viewport)
   if (options.dimension !== undefined) {
     initialDimension = options.dimension
   }
@@ -368,6 +390,8 @@ export const makeProductionWorldRenderer = <
     })
     const presentation = createProductionPresentation(presentationSurface, atlasTexture)
     const beforeDraw = makeBeforeDraw(presentation, () => frameState.latestFrame, {
+      fovDegrees: options.fovDegrees ?? CAMERA_FOV_DEGREES,
+      readAspect: () => aspect,
       readDimension: () => frameState.activeDimension,
       reducedMotion: options.reducedMotion,
     })
@@ -384,6 +408,7 @@ export const makeProductionWorldRenderer = <
       beforeDraw,
       cutoutMaterial: () => chunkMaterials.cutout.material,
       material: () => chunkMaterials.opaque.material,
+      readFovScale: () => frameState.latestFrame?.fovScale,
       transparentMaterial: () => chunkMaterials.transparent.material,
     })
     yield* renderer.attachSceneObject(particles.mesh).pipe(
@@ -423,6 +448,7 @@ export const makeProductionWorldRenderer = <
       particleService,
       particles,
       resize: (width: number, height: number) => renderer.resize(width, height).pipe(Effect.tap(() => Effect.sync(() => {
+        aspect = presentationAspect({ height, width })
         const resolution = water.uniforms['uResolution']
         const transparentResolution = chunkMaterials.transparent.uniforms['uResolution']
         if (resolution) {resolution.value = [width, height]}

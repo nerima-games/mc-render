@@ -112,6 +112,7 @@ const readWeatherResources = (three: ReturnType<typeof makeFakeThree>) => {
 }
 
 const VIEWPORT = { width: 1280, height: 720 }
+
 const ENTITY_CUBE_FACE_COUNT = 6
 const entityColorBytes = (mesh: FakeMesh | undefined): ReadonlyArray<number> | undefined => {
   if (mesh === undefined) {
@@ -243,6 +244,60 @@ const setChunkWithRuntimeKey = (
 
 const removeChunkWithRuntimeKey = (renderer: WorldRenderer, key: unknown): Effect.Effect<void> =>
   Function.prototype.apply.call(renderer.removeChunk, renderer, [key])
+
+it.effect('uses the same scaled field of view for projection and chunk visibility', () =>
+  Effect.gen(function* () {
+    const three = makeFakeThree()
+    let scale: number | undefined = 1
+    const renderer = yield* makeWorldRenderer(three, FAKE_CANVAS, { width: 100, height: 100 }, {
+      fovDegrees: 80,
+      readFovScale: () => scale,
+    })
+    yield* renderer.setChunk(chunkKeyOf(chunkCoord(0, 0)), buildChunkGeometry([quad({ lx: 4, lz: -10 })]))
+    const camera = mirroredCameraState(poseAt(0, 0, 0, 0, 0))
+    yield* renderer.draw(camera)
+    expect(three.camera().fov).toBe(80)
+    expect(three.meshes()[0]?.visible).toBe(true)
+    scale = 0.1
+    yield* renderer.draw(camera)
+    expect(three.camera().fov).toBe(8)
+    expect(three.meshes()[0]?.visible).toBe(false)
+    scale = undefined
+    yield* renderer.draw(camera)
+    expect(three.camera().fov).toBe(80)
+    expect(three.meshes()[0]?.visible).toBe(true)
+    yield* renderer.dispose
+  }))
+
+it.effect('preserves cameras without an adjustable field of view until scaling is requested', () =>
+  Effect.gen(function* () {
+    const three = makeFakeThree()
+    let scale = 1
+    const renderer = yield* makeWorldRenderer(three, FAKE_CANVAS, VIEWPORT, { readFovScale: () => scale })
+    Reflect.deleteProperty(three.camera(), 'fov')
+    yield* renderer.draw(mirroredCameraState(poseAt(0, 0, 0, 0, 0)))
+    scale = 0.1
+    expect(Result.isFailure(yield* Effect.result(renderer.draw(mirroredCameraState(poseAt(0, 0, 0, 0, 0)))))).toBe(true)
+    yield* renderer.dispose
+  }))
+
+it.effect('leaves an existing camera field of view alone when no scale is supplied', () =>
+  Effect.gen(function* () {
+    const three = makeFakeThree()
+    const renderer = yield* makeWorldRenderer(three, FAKE_CANVAS, VIEWPORT)
+    Object.assign(three.camera(), { fov: 65 })
+    yield* renderer.draw(mirroredCameraState(poseAt(0, 0, 0, 0, 0)))
+    expect(three.camera().fov).toBe(65)
+    yield* renderer.dispose
+  }))
+
+it.effect('rejects an invalid scaled field of view', () =>
+  Effect.gen(function* () {
+    const three = makeFakeThree()
+    const renderer = yield* makeWorldRenderer(three, FAKE_CANVAS, VIEWPORT, { readFovScale: () => 0 })
+    expect(Result.isFailure(yield* Effect.result(renderer.draw(mirroredCameraState(poseAt(0, 0, 0, 0, 0)))))).toBe(true)
+    yield* renderer.dispose
+  }))
 
 describe('acquiring the renderer', () => {
   it.effect('constructs exactly one renderer, scene, camera and material', () =>

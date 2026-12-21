@@ -321,6 +321,29 @@ export type DrawPort = {
   readonly setPostProcessingChain: (chain: ReadonlyArray<PostProcessingStep>) => Effect.Effect<void>
 }
 
+const DEFAULT_FOV_SCALE = 1
+const MIN_EFFECTIVE_FOV = 0
+const MAX_EFFECTIVE_FOV = 180
+type FovError = Readonly<{ kind: 'invalid-fov' | 'fov-unavailable'; value: number }>
+const missingFov = (scale: number, effectiveFov: number): Result.Result<number, FovError> => {
+  if (scale === DEFAULT_FOV_SCALE) { return Result.succeed(effectiveFov) }
+  return Result.fail({ kind: 'fov-unavailable', value: effectiveFov })
+}
+const applyFovScale = (camera: ThreePerspectiveCamera, baseFov: number, scale: number): Result.Result<number, FovError> => {
+  const effectiveFov = baseFov * scale
+  if (!Number.isFinite(effectiveFov) || effectiveFov <= MIN_EFFECTIVE_FOV || effectiveFov >= MAX_EFFECTIVE_FOV) {
+    return Result.fail({ kind: 'invalid-fov', value: effectiveFov })
+  }
+  if (!Reflect.has(camera, 'fov')) {
+    return missingFov(scale, effectiveFov)
+  }
+  if (Reflect.get(camera, 'fov') !== effectiveFov) {
+    Object.assign(camera, { fov: effectiveFov })
+    camera.updateProjectionMatrix()
+  }
+  return Result.succeed(effectiveFov)
+}
+
 /**
  * "This platform has no GPU." The default, and true in Node and in every
  * preview that has not wired a canvas.
@@ -1132,6 +1155,7 @@ export type WorldRendererOptions<
   /** Optional host-owned compositor; absent in headless and preview renders. */
   readonly postProcessing?: PostProcessingRendererFactory
   readonly beforeDraw?: ((camera: MirroredCameraState) => Effect.Effect<void, unknown>) | undefined
+  readonly readFovScale?: (() => number | undefined) | undefined
   /** Texture atlas used to draw dropped-item billboards; `null` leaves icon planes untextured. */
   readonly itemIconAtlasTexture?: TItemIconTexture | null
 }
@@ -1899,10 +1923,11 @@ export const makeWorldRenderer = <
     ])
     const regionState: {
       camera: MirroredCameraState | undefined
+      fovScaleActive: boolean
       observeUploads: boolean
       regions: Map<string, Region<TGeometry>>
       uploads: Set<UploadTracker>
-    } = { camera: undefined, observeUploads: false, regions: new Map(), uploads: new Set() }
+    } = { camera: undefined, fovScaleActive: false, observeUploads: false, regions: new Map(), uploads: new Set() }
     const entityAssets: {
       readonly entityGeometries: Map<string, TGeometry>
       entityMaterial: TEntityMaterial | TMaterial | null
@@ -1923,7 +1948,16 @@ export const makeWorldRenderer = <
      * allocate-refs-then-return body instead of a wall of declarations.
      */
     const ops = {
-      applyCameraPose: (mirrored: MirroredCameraState): void => {
+      applyCameraFov: (): Result.Result<number, FovError> => {
+        const scale = options.readFovScale?.()
+        if (scale === undefined && !regionState.fovScaleActive) { return Result.succeed(fovDegrees) }
+        const result = applyFovScale(camera, fovDegrees, scale ?? DEFAULT_FOV_SCALE)
+        if (Result.isSuccess(result)) { regionState.fovScaleActive = scale !== undefined && scale !== DEFAULT_FOV_SCALE }
+        return result
+      },
+      applyCameraPose: (mirrored: MirroredCameraState): Result.Result<number, FovError> => {
+        const fov = ops.applyCameraFov()
+        if (Result.isFailure(fov)) { return Result.fail(fov.failure) }
         camera.position.set(mirrored.position.x, mirrored.position.y, mirrored.position.z)
         /* The copy, in the one direction that is allowed. `rotation.order` is
            pinned to 'YXZ' by the surface's type, so a mirror that changed the
@@ -1935,6 +1969,7 @@ export const makeWorldRenderer = <
           mirrored.rotation.z,
           mirrored.rotation.order,
         )
+        return fov
       },
 
       applyChunkUpdate: (next: Map<ChunkKey, ChunkEntry<TGeometry>>, update: ChunkGeometryUpdate): void => {
@@ -2645,7 +2680,7 @@ export const makeWorldRenderer = <
       ),
       draw: (mirrored: MirroredCameraState) =>
         Effect.gen(function* drawFrame() {
-          ops.applyCameraPose(mirrored)
+          const effectiveFov = yield* Effect.fromResult(ops.applyCameraPose(mirrored))
           yield* (options.beforeDraw?.(mirrored) ?? Effect.void)
           const [currentChunks, aspect, animationTime, currentEntities] = yield* Effect.all([
             Ref.get(chunks),
@@ -2658,7 +2693,7 @@ export const makeWorldRenderer = <
             camera: mirrored,
             farPlane,
             nearPlane,
-            verticalFovDegrees: fovDegrees,
+            verticalFovDegrees: effectiveFov,
           })
           const statistics = yield* Effect.fromResult(ops.updateChunkVisibility(currentChunks, frustum, mirrored))
           ops.updateTransparentSort(currentChunks, mirrored)

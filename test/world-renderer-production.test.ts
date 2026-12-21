@@ -46,6 +46,7 @@ import {
 } from './support/fake-three'
 import { makeAnimationClockInput } from './support/animation-clock'
 import { blockId, chunkCoord } from './support/kernel-brands'
+import { spyglassPresentation } from '../src/domain/held-tool-view'
 
 const VIEWPORT = { width: 1280, height: 720 }
 const presentationSurface = {
@@ -109,6 +110,39 @@ const isParticlePoolInputFailure = (
 }
 
 describe('makeProductionWorldRenderer (the shipped composition)', () => {
+  it.effect('accepts a temporarily zero-sized viewport', () =>
+    Effect.gen(function* () {
+      const three = makeFakeThree()
+      const renderer = yield* makeProductionWorldRenderer(three, FAKE_CANVAS, { width: 0, height: 0 }, { isTexture: true })
+      yield* renderer.resize(0, 0)
+      yield* renderer.draw(mirroredCameraState(undefined))
+      expect(three.camera().aspect).toBe(1)
+      yield* renderer.dispose
+    }))
+  it.effect('updates projection and curtain from each spyglass frame and clears missing observations', () =>
+    Effect.gen(function* () {
+      const three = makeFakeThree()
+      const renderer = yield* makeProductionWorldRenderer<
+        FakeCanvas, FakeGeometry, FakeMaterial, FakeInstancedGeometry, FakeShaderMaterial,
+        THREE.Texture, THREE.BufferGeometry<THREE.NormalBufferAttributes>, THREE.MeshBasicMaterial,
+        THREE.LineBasicMaterial, THREE.PointsMaterial
+      >(three, FAKE_CANVAS, VIEWPORT, new THREE.Texture(), { fovDegrees: 80 }, presentationSurface)
+      const base = { ...makeAnimationClockInput(0, 0, 0), deltaSecs: decodeDelta(0), cameraPosition: { worldX: 0, worldY: 0, worldZ: 0 } }
+      yield* renderer.advanceFrame({ ...base, heldTool: { kind: 'spyglass', active: true }, fovScale: spyglassPresentation(true).fovScale })
+      yield* renderer.draw(mirroredCameraState(undefined))
+      const group = three.camera().cameraObjects().find((object): object is THREE.Group => object instanceof THREE.Group && object.children.length === 2)
+      expect(group?.children[1]?.visible).toBe(true)
+      expect(three.camera().fov).toBe(8)
+      yield* renderer.advanceFrame({ ...base, heldTool: { kind: 'spyglass', active: false }, fovScale: spyglassPresentation(false).fovScale })
+      yield* renderer.draw(mirroredCameraState(undefined))
+      expect(group?.children[1]?.visible).toBe(false)
+      expect(three.camera().fov).toBe(80)
+      yield* renderer.advanceFrame(base)
+      yield* renderer.draw(mirroredCameraState(undefined))
+      expect(group?.children.map((object) => object.visible)).toEqual([false, false])
+      expect(three.camera().fov).toBe(80)
+      yield* renderer.dispose
+    }))
   it.effect('returns a schema failure for invalid environment options before acquiring WebGL', () =>
     Effect.gen(function* () {
       for (const environment of [
