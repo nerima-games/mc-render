@@ -24,6 +24,8 @@ import {
 } from '../src/application/sky-renderer.js'
 import { SKY_DAY_LENGTH_TICKS } from '../src/domain/sky-rendering.js'
 
+// Dome, horizon, sun and moon: everything that must draw before the terrain.
+const EXPECTED_UNTESTED_DEPTH_MATERIALS = 4
 const CAMERA_X = 12
 const CAMERA_Y = 70
 const CAMERA_Z = -5
@@ -257,6 +259,26 @@ describe('sky renderer', () => {
     expect(moonMaterial).toMatchObject({ map: moonTexture })
     expect(FakeGeometry.instances.every(({ boundingSphereComputations }) => boundingSphereComputations === 1)).toBe(true)
 
+    renderer.dispose()
+  })
+
+  it('hides only the dome and horizon when the backdrop is turned off, and depth-tests the night sky', () => {
+    FakeGeometry.instances.length = 0
+    FakeMaterial.instances.length = 0
+    const renderer = createSkyRenderer(fakeSurface)
+    const { sceneObject } = renderer
+    if (!(sceneObject instanceof FakeObject)) {
+      throw new Error('expected the fake group')
+    }
+    const visibility = () => sceneObject.children.slice(0, 3).map(({ visible }) => visible)
+
+    renderer.update(frame())
+    renderer.setBackdropVisible(false)
+    expect(visibility()).toStrictEqual([false, false, true])
+    renderer.setBackdropVisible(true)
+    expect(visibility()).toStrictEqual([true, true, true])
+    expect(FakeMaterial.instances.filter((material) => 'depthTest' in material && material.depthTest === false))
+      .toHaveLength(EXPECTED_UNTESTED_DEPTH_MATERIALS)
     renderer.dispose()
   })
 

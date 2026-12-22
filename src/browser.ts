@@ -35,6 +35,7 @@ import {
   shouldCaptureBrowserRefraction,
   structuralSimilarity,
 } from './domain/browser-render-policy.js'
+import { refractionRunsOnFrame, shouldRunRefractionRatioGate } from './domain/water-refraction.js'
 import {
   type ColorCorrectionUniforms,
   type ColorFilterInput,
@@ -1421,6 +1422,240 @@ const renderRefractionScene = (
   )
 }
 
+export type ProductionRefractionReport = Readonly<{
+  captured: boolean
+  screenRatio: number
+  visibleWaterMeshCount: number
+}>
+
+export type ProductionPostProcessingOptions = Readonly<{
+  /** Read before every draw, so returning another preset changes quality at runtime. */
+  getQuality: () => GraphicsQuality
+  getViewport: () => Viewport
+  getColorFilter?: () => ColorFilterInput
+  /** Defaults to `devicePixelRatio`. The preset's `pixelRatioCap` bounds it. */
+  getDevicePixelRatio?: () => number
+  onRefraction?: (report: ProductionRefractionReport) => void
+}>
+
+type WaterSurfaceMesh = THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>
+
+type ProductionPostProcessingState = {
+  composer: EffectComposer | undefined
+  quality: GraphicsQuality | undefined
+  pixelRatio: number
+  chainKey: string
+  colorCorrectionPass: BrowserColorCorrectionPass | undefined
+  refractionTarget: THREE.WebGLRenderTarget | undefined
+  frameNumber: number
+  readonly waterMeshes: Set<WaterSurfaceMesh>
+}
+
+type ProductionPostProcessingSession = Readonly<{
+  options: ProductionPostProcessingOptions
+  surface: BrowserPostProcessingSurface
+  state: ProductionPostProcessingState
+}>
+
+const WATER_SURFACE_ATTRIBUTE = 'waterSurface'
+const WATER_SURFACE_VALUE = 1
+const UNKNOWN_PIXEL_RATIO = 0
+
+const isWaterSurfaceMesh = (object: unknown): object is WaterSurfaceMesh => {
+  if (!(object instanceof THREE.Mesh) || !(object.material instanceof THREE.ShaderMaterial)) {
+    return false
+  }
+  const flags: unknown = object.geometry.getAttribute(WATER_SURFACE_ATTRIBUTE)?.array
+  return flags instanceof Float32Array && flags.includes(WATER_SURFACE_VALUE)
+}
+
+const setProductionRefraction = (
+  meshes: ReadonlySet<WaterSurfaceMesh>,
+  texture: THREE.Texture | null,
+): void => {
+  for (const mesh of meshes) {
+    setBrowserWaterRefractionUniforms(mesh.material.uniforms, texture, texture !== null)
+  }
+}
+
+const disposeProductionComposer = (state: ProductionPostProcessingState): void => {
+  if (state.composer) {
+    disposeComposerPasses(state.composer)
+    state.composer.dispose()
+  }
+  state.composer = undefined
+  state.refractionTarget?.dispose()
+  state.refractionTarget = undefined
+}
+
+const prepareProductionComposer = ({ options, state, surface }: ProductionPostProcessingSession): {
+  readonly composer: EffectComposer
+  readonly quality: GraphicsQuality
+} => {
+  const quality = options.getQuality()
+  const pixelRatio = browserResultValue(resolveBrowserPixelRatio(
+    quality.pixelRatioCap,
+    (options.getDevicePixelRatio ?? (() => globalThis.devicePixelRatio))(),
+  ))
+  const ratioChanged = pixelRatio !== state.pixelRatio
+  if (ratioChanged) {
+    state.pixelRatio = pixelRatio
+    surface.renderer.setPixelRatio(pixelRatio)
+  }
+  if (state.composer && state.quality === quality) {
+    if (ratioChanged) {
+      state.composer.setPixelRatio(pixelRatio)
+    }
+    return { composer: state.composer, quality }
+  }
+  disposeProductionComposer(state)
+  const composer = createComposer({
+    getPixelRatio: () => state.pixelRatio,
+    getViewport: options.getViewport,
+    quality,
+    renderer: surface.renderer,
+  })
+  state.composer = composer
+  state.quality = quality
+  state.chainKey = ''
+  return { composer, quality }
+}
+
+const installProductionChain = (
+  { options, state, surface }: ProductionPostProcessingSession,
+  { chain, composer, quality }: {
+    readonly chain: ReadonlyArray<PostProcessingStep>
+    readonly composer: EffectComposer
+    readonly quality: GraphicsQuality
+  },
+): void => {
+  const getColorFilter = options.getColorFilter ?? (() => DEFAULT_COLOR_FILTER_INPUT)
+  state.chainKey = installBrowserPostProcessingChain({
+    chain,
+    createPass: createBrowserPostProcessingPass({
+      camera: surface.camera,
+      getColorFilter,
+      getPixelRatio: () => state.pixelRatio,
+      getViewport: options.getViewport,
+      onColorCorrectionPass: (pass) => {
+        state.colorCorrectionPass = pass
+      },
+      scene: surface.scene,
+    }),
+    installedKey: state.chainKey,
+    quality,
+    target: composer,
+  })
+  state.colorCorrectionPass = updateColorCorrectionPassForChain(chain, state.colorCorrectionPass, getColorFilter())
+}
+
+const collectWaterMeshes = (scene: THREE.Scene, meshes: Set<WaterSurfaceMesh>): void => {
+  meshes.clear()
+  scene.traverse((object) => {
+    if (isWaterSurfaceMesh(object)) {
+      meshes.add(object)
+    }
+  })
+}
+
+const ensureProductionRefractionTarget = (
+  { options, state }: ProductionPostProcessingSession,
+  quality: GraphicsQuality,
+): THREE.WebGLRenderTarget => {
+  const size = browserResultValue(resolveBrowserRefractionTargetSize(options.getViewport(), state.pixelRatio))
+  state.refractionTarget ??= createRefractionTarget(quality, size)
+  state.refractionTarget.setSize(size.width, size.height)
+  return state.refractionTarget
+}
+
+const setProductionResolution = (
+  renderer: THREE.WebGLRenderer,
+  meshes: ReadonlySet<WaterSurfaceMesh>,
+): void => {
+  const size = renderer.getDrawingBufferSize(new THREE.Vector2())
+  for (const mesh of meshes) {
+    const resolution = mesh.material.uniforms['uResolution']
+    if (resolution) {
+      resolution.value = [size.x, size.y]
+    }
+  }
+}
+
+const captureProductionRefraction = (
+  session: ProductionPostProcessingSession,
+  quality: GraphicsQuality,
+): ProductionRefractionReport => {
+  const { state, surface } = session
+  state.frameNumber += FRAME_NUMBER_INCREMENT
+  collectWaterMeshes(surface.scene, state.waterMeshes)
+  setProductionResolution(surface.renderer, state.waterMeshes)
+  const { screenRatio, visibleMeshCount } = browserResultValue(measureWaterVisibility(state.waterMeshes, surface.camera))
+  const report = { captured: false, screenRatio, visibleWaterMeshCount: visibleMeshCount }
+  const enabled = quality.refractionThrottleFrames > 0 && browserResultValue(
+    shouldRunRefractionRatioGate(visibleMeshCount, screenRatio, quality.refractionMinScreenRatio),
+  )
+  if (!enabled) {
+    setProductionRefraction(state.waterMeshes, null)
+    return report
+  }
+  if (!browserResultValue(refractionRunsOnFrame(quality.refractionThrottleFrames, state.frameNumber))) {
+    return report
+  }
+  const target = ensureProductionRefractionTarget(session, quality)
+  renderRefractionScene(surface, target, state.waterMeshes)
+  setProductionRefraction(state.waterMeshes, target.texture)
+  return { ...report, captured: true }
+}
+
+const createProductionPostProcessingSession = (
+  session: ProductionPostProcessingSession,
+): ReturnType<PostProcessingRendererFactory> => {
+  const { options, state } = session
+  return {
+    dispose: () => {
+      setProductionRefraction(state.waterMeshes, null)
+      state.waterMeshes.clear()
+      disposeProductionComposer(state)
+    },
+    render: (chain) => {
+      const { composer, quality } = prepareProductionComposer(session)
+      installProductionChain(session, { chain, composer, quality })
+      const report = captureProductionRefraction(session, quality)
+      composer.render()
+      options.onRefraction?.(report)
+    },
+    resize: (width, height) => {
+      state.composer?.setPixelRatio(state.pixelRatio)
+      state.composer?.setSize(width, height)
+    },
+  }
+}
+
+/**
+ * Post-processing for a shipped game: one composer, no reference render, no
+ * `readPixels` and no SSIM. It also owns the water refraction pre-pass for the
+ * chunk meshes of `makeProductionWorldRenderer`.
+ *
+ * Quality is whatever `getQuality` returns at draw time. Pass the same getter to
+ * `renderModule` so the chain and the composer change together.
+ */
+export const createProductionPostProcessingFactory = (
+  options: ProductionPostProcessingOptions,
+): PostProcessingRendererFactory => (surface) => createProductionPostProcessingSession({
+  options,
+  state: {
+    chainKey: '',
+    colorCorrectionPass: undefined,
+    composer: undefined,
+    frameNumber: 0,
+    pixelRatio: UNKNOWN_PIXEL_RATIO,
+    quality: undefined,
+    refractionTarget: undefined,
+    waterMeshes: new Set<WaterSurfaceMesh>(),
+  },
+  surface: requireBrowserPostProcessingSurface({ onSurface: () => undefined, surface }),
+})
+
 type RefractionVisibilityContext = {
   readonly camera: THREE.Camera
   readonly frameNumber: number
@@ -2262,4 +2497,5 @@ export type {
 export * from './application/render-presentation-assets.js'
 export * from './application/render-presentation-surface.js'
 export * from './application/sky-renderer.js'
+export * from './application/tracer-renderer.js'
 export * from './application/interaction-renderer.js'

@@ -143,6 +143,22 @@ describe('makeProductionWorldRenderer (the shipped composition)', () => {
       expect(three.camera().fov).toBe(80)
       yield* renderer.dispose
     }))
+  it.effect('stops drawing the sky backdrop once the host sets an environment', () =>
+    Effect.gen(function* () {
+      const three = makeFakeThree()
+      const renderer = yield* makeProductionWorldRenderer<
+        FakeCanvas, FakeGeometry, FakeMaterial, FakeInstancedGeometry, FakeShaderMaterial,
+        THREE.Texture, THREE.BufferGeometry<THREE.NormalBufferAttributes>, THREE.MeshBasicMaterial,
+        THREE.LineBasicMaterial, THREE.PointsMaterial
+      >(three, FAKE_CANVAS, VIEWPORT, new THREE.Texture(), {}, presentationSurface)
+      const sky = () => three.scene().members()
+        .find((object): object is THREE.Group => object instanceof THREE.Group && object.children.length > 2)
+      expect(sky()?.children.slice(0, 2).map(({ visible }) => visible)).toStrictEqual([true, true])
+      yield* renderer.setEnvironment(renderEnvironmentPlan(1))
+      expect(sky()?.children.slice(0, 2).map(({ visible }) => visible)).toStrictEqual([false, false])
+      yield* renderer.dispose
+    }))
+
   it.effect('returns a schema failure for invalid environment options before acquiring WebGL', () =>
     Effect.gen(function* () {
       for (const environment of [

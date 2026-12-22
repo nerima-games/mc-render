@@ -48,6 +48,7 @@ import {
   buildFluidGeometry,
   combineChunkGeometry,
 } from '../domain/chunk-geometry.js'
+import { type ChunkMeshInfo, type ChunkMeshStatistics, chunkMeshStatistics } from '../domain/chunk-mesh-statistics.js'
 import type { BlockTextureLookupError, QuadTileLookup } from '../domain/block-texture-map.js'
 import { CHUNK_SIZE, meshChunk } from '@nerima-games/mc-meshing'
 import { type ChunkGeometryUpdate, type ChunkKey, type WorldRenderer } from './world-renderer.js'
@@ -121,6 +122,8 @@ export type ChunkMesh = ReadonlyArray<MeshQuad> & {
   readonly crossPlants?: ReadonlyArray<CrossPlantQuad>
   readonly specialBlocks?: ReadonlyArray<SpecialBlockQuad>
   readonly fluids?: ReadonlyArray<FluidQuad>
+  /** Absent from custom meshers, which count as a full LOD 0 mesh. */
+  readonly info?: ChunkMeshInfo
 }
 type ChunkMeshCollectionField = 'blockShapes' | 'crossPlants' | 'fluids' | 'specialBlocks'
 type ChunkMeshGeometryInputField = ChunkMeshCollectionField | 'renderLayers'
@@ -346,19 +349,33 @@ type ChunkRequestTracker = {
   readonly changed: (chunks: ReadonlyArray<ChunkRef>) => void
   readonly removed: (chunks: ReadonlyArray<ChunkRef>) => void
   readonly failed: (chunks: ReadonlyArray<ChunkMeshingFault>) => void
-  readonly applied: (updates: ReadonlyArray<ChunkGeometryUpdate>) => void
+  readonly applied: (
+    updates: ReadonlyArray<ChunkGeometryUpdate>,
+    statistics: ReadonlyMap<ChunkKey, ChunkMeshStatistics>,
+  ) => void
+  readonly statistics: ReadonlyMap<ChunkKey, ChunkMeshStatistics>
   readonly requests: Map<ChunkKey, 'pending' | 'failed' | 'ready'>
 }
 
 const makeChunkRequestTracker = (renderer: WorldRenderer, options: SyncOptions): ChunkRequestTracker => {
   if (options.observeUploads === true) { renderer.enableUploadObservation?.() }
   const requests = new Map<ChunkKey, 'pending' | 'failed' | 'ready'>()
+  const statistics = new Map<ChunkKey, ChunkMeshStatistics>()
   return {
-    applied: (updates) => { for (const update of updates) { requests.set(update.key, 'ready') } },
+    applied: (updates, meshed) => {
+      for (const update of updates) { requests.set(update.key, 'ready') }
+      for (const [key, value] of meshed) { statistics.set(key, value) }
+    },
     changed: (chunks) => { for (const chunk of chunks) { requests.set(chunkKeyOf(chunk), 'pending') } },
     failed: (faults) => { for (const fault of faults) { requests.set(chunkKeyOf(fault.chunk), 'failed') } },
-    removed: (chunks) => { for (const chunk of chunks) { requests.delete(chunkKeyOf(chunk)) } },
+    removed: (chunks) => {
+      for (const chunk of chunks) {
+        requests.delete(chunkKeyOf(chunk))
+        statistics.delete(chunkKeyOf(chunk))
+      }
+    },
     requests,
+    statistics,
   }
 }
 
@@ -407,6 +424,8 @@ export type WorldRendererAttachment = {
   readonly attached: Effect.Effect<boolean>
   /** Uploaded means bufferData was issued, not that GPU execution completed; unobservable means the upload cannot be observed. */
   readonly observeChunk: (chunk: ChunkRef) => Effect.Effect<ChunkUploadObservation>
+  /** Quad, occlusion, LOD and remesh counts of the geometry last applied for `chunk`. */
+  readonly chunkStatistics: (chunk: ChunkRef) => Effect.Effect<ChunkMeshStatistics | undefined>
 }
 
 /** The one frame-driven operation `render:chunk-sync` needs. */
@@ -568,12 +587,19 @@ const buildLayerGeometryForMesh = (
   })
 }
 
+type MeshedChunk = Readonly<{
+  readonly update: ChunkGeometryUpdate
+  readonly statistics: ChunkMeshStatistics
+}>
+
+const UNDESCRIBED_MESH: ChunkMeshInfo = { lod: 0, remesh: { kind: 'full' } }
+
 /** Resolve one changed chunk's mesh, if the mesher has it ready. */
 const meshChangedChunk = (
   chunk: ChunkRef,
   mesher: ChunkMesher,
   options: SyncOptions,
-): Effect.Effect<ChunkGeometryUpdate | undefined, ChunkMesherError> =>
+): Effect.Effect<MeshedChunk | undefined, ChunkMesherError> =>
   Effect.gen(function* () {
     const mesh = yield* mesher(chunk)
     if (mesh === undefined) {
@@ -587,8 +613,11 @@ const meshChangedChunk = (
       colorQuadsForMesh(mesh, geometryInput.blockShapes, geometryInput.crossPlants, geometryInput.specialBlocks),
     )
     return {
-      ...(yield* Effect.fromResult(buildLayerGeometryForMesh(geometryInput, chunk, color, fluidLayers, options))),
-      key: chunkKeyOf(chunk),
+      statistics: chunkMeshStatistics({ ...geometryInput, info: mesh.info ?? UNDESCRIBED_MESH }),
+      update: {
+        ...(yield* Effect.fromResult(buildLayerGeometryForMesh(geometryInput, chunk, color, fluidLayers, options))),
+        key: chunkKeyOf(chunk),
+      },
     }
   })
 
@@ -621,10 +650,13 @@ const removeTrackedChunks = (
 const recordChunkResults = (
   tracker: ChunkRequestTracker | undefined,
   faults: ReadonlyArray<ChunkMeshingFault>,
-  updates: ReadonlyArray<ChunkGeometryUpdate>,
+  { statistics, updates }: {
+    readonly statistics: ReadonlyMap<ChunkKey, ChunkMeshStatistics>
+    readonly updates: ReadonlyArray<ChunkGeometryUpdate>
+  },
 ): void => {
   tracker?.failed(faults)
-  tracker?.applied(updates)
+  tracker?.applied(updates, statistics)
 }
 
 const includeLodChanges = (
@@ -661,12 +693,13 @@ type MutableChunkUpdateResults = {
   deferred: number
   faults: Array<ChunkMeshingFault>
   updates: Array<ChunkGeometryUpdate>
+  statistics: Map<ChunkKey, ChunkMeshStatistics>
 }
 
 const collectChunkUpdate = (
   results: MutableChunkUpdateResults,
   chunk: ChunkRef,
-  result: Result.Result<ChunkGeometryUpdate | undefined, ChunkMesherError>,
+  result: Result.Result<MeshedChunk | undefined, ChunkMesherError>,
 ): void => {
   const { faults, updates } = results
   if (Result.isFailure(result)) {
@@ -677,7 +710,8 @@ const collectChunkUpdate = (
     results.deferred += COUNT_STEP
     return
   }
-  updates.push(result.success)
+  updates.push(result.success.update)
+  results.statistics.set(result.success.update.key, result.success.statistics)
 }
 
 /** Mesh every changed chunk, splitting the results into applied updates and a deferred count. */
@@ -690,10 +724,11 @@ const meshChangedChunks = (
     readonly updates: ReadonlyArray<ChunkGeometryUpdate>
     readonly deferred: number
     readonly faults: ReadonlyArray<ChunkMeshingFault>
+    readonly statistics: ReadonlyMap<ChunkKey, ChunkMeshStatistics>
   }
 > =>
   Effect.gen(function* () {
-    const results: MutableChunkUpdateResults = { deferred: 0, faults: [], updates: [] }
+    const results: MutableChunkUpdateResults = { deferred: 0, faults: [], statistics: new Map(), updates: [] }
     const chunkUpdates = yield* Effect.forEach(
       changedChunks,
       (chunk) => Effect.map(Effect.result(meshChangedChunk(chunk, mesher, options)), (result) => ({ chunk, result })),
@@ -741,9 +776,9 @@ const syncWorldWithFaults = (
     const lod = lodRefreshForMesher(mesher)
     const changedChunks = includeLodChanges(batch.changed, lod.changedChunks)
     tracker?.changed(changedChunks)
-    const { deferred, faults, updates } = yield* meshChangedChunks(changedChunks, mesher, options)
+    const { deferred, faults, statistics, updates } = yield* meshChangedChunks(changedChunks, mesher, options)
     yield* renderer.setChunks(updates)
-    recordChunkResults(tracker, faults, updates)
+    recordChunkResults(tracker, faults, { statistics, updates })
 
     const allFaults: Array<SyncFault> = [...lod.faults, ...faults]
     return { faults: allFaults, report: { deferred, meshed: updates.length, removed } }
@@ -864,7 +899,7 @@ export const attachWorldRenderer = (
       Effect.flatMap(Ref.getAndSet(isAttached, false), unsubscribeIfWasAttached),
     )
 
-    return { attached: Ref.get(isAttached), detach, drainFaults: faultQueue.drain, observeChunk: (chunk) => observeChunkUpload(renderer, tracker, chunk), update }
+    return { attached: Ref.get(isAttached), detach, drainFaults: faultQueue.drain, chunkStatistics: (chunk) => Effect.sync(() => tracker.statistics.get(chunkKeyOf(chunk))), observeChunk: (chunk) => observeChunkUpload(renderer, tracker, chunk), update }
   })
 
 /**

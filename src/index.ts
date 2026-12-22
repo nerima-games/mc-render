@@ -108,6 +108,9 @@ export * from './domain/mob-visual.js'
 export * from './domain/particle-pool.js'
 export * from './domain/particle-shader.js'
 export * from './domain/post-processing.js'
+export * from './domain/adaptive-quality.js'
+export * from './domain/hit-feedback.js'
+export * from './domain/chunk-mesh-statistics.js'
 export {
   DAY_SKY_COLOR,
   DEFAULT_DIMENSION,
@@ -181,6 +184,7 @@ export type {
   ParticleServiceLiveOptions,
 } from './application/particle-service.js'
 export * from './application/particle-event-adapter.js'
+export * from './application/tracer-renderer.js'
 export {
   MeshingWorkerPoolFactoryOptionsSchema,
   MeshingWorkerPoolStartupError,
