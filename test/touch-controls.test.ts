@@ -972,7 +972,7 @@ describe('createTouchStickControlRoster', () => {
 
   it.effect('adds attack and use when the host draws them', () =>
     Effect.sync(() => {
-      const result = createTouchStickControlRoster({ ...required, attack: {}, use: {} })
+      const result = createTouchStickControlRoster({ ...required, attack: { name: 'attack' }, use: { name: 'use' } })
       expect(Result.isSuccess(result) && result.success.map((control) => control.action)).toStrictEqual([
         ...TOUCH_STICK_CONTROL_ACTIONS,
         'attack',

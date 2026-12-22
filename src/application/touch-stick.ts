@@ -1,4 +1,8 @@
-import type { TouchLookContact, TouchLookContactPhase } from './browser-input-adapter.js'
+import type {
+  TouchLookContact,
+  TouchLookContactPhase,
+  TouchLookControllerState,
+} from './browser-input-adapter.js'
 import { GAMEPLAY_LISTENER_TARGET, type TouchPoint } from '../domain/input-bindings.js'
 import type { InputEvent } from './input-service.js'
 
@@ -16,7 +20,7 @@ export type TouchStickAction = 'moveForward' | 'moveBackward' | 'moveLeft' | 'mo
 
 export type TouchStickState = {
   /** The finger that owns the stick, or `null` while the stick is hidden. */
-  readonly activeIdentifier: number | null
+  readonly activeIdentifier: TouchLookControllerState['activeIdentifier']
   /** Where that finger landed. The host draws the stick ring here. */
   readonly origin: TouchPoint
   /** Where that finger is now. The host draws the knob toward here. */
