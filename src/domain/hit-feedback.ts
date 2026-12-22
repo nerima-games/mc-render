@@ -8,12 +8,17 @@ import { Brand } from 'effect'
  * `isHitStopped` answers true and keeps ticking the simulation.
  */
 
-export const HIT_FEEDBACK_POLICY = {
+export const HIT_FEEDBACK_POLICY: Readonly<{
+  hitStopSecs: DeltaTimeSecs
+  maxTracers: 32
+  maxTrackedProjectiles: 128
+  tracerLifetimeSecs: DeltaTimeSecs
+}> = {
   hitStopSecs: DeltaTimeSecs(0.06),
   maxTracers: 32,
   maxTrackedProjectiles: 128,
   tracerLifetimeSecs: DeltaTimeSecs(0.12),
-} as const
+}
 
 type LaunchedEvent = Extract<DomainEvent, { readonly _tag: 'ProjectileLaunched' }>
 type ImpactedEvent = Extract<DomainEvent, { readonly _tag: 'ProjectileImpacted' }>
@@ -24,7 +29,7 @@ type ProjectileKey = LaunchedEvent['projectile']
 const COMBAT_CAUSES: ReadonlySet<string> = new Set(['explosion', 'generic', 'mob', 'projectile'])
 
 export type TracerId = Brand.Branded<number, 'TracerId'>
-export const TracerId = Brand.nominal<TracerId>()
+export const TracerId: Brand.Constructor<TracerId> = Brand.nominal<TracerId>()
 
 export type Tracer = Readonly<{
   id: TracerId
