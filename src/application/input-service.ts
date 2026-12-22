@@ -216,6 +216,8 @@ export type InputEvent =
    */
   | { readonly kind: 'touchpress'; readonly action: InputAction; readonly target: ListenerTarget }
   | { readonly kind: 'touchrelease'; readonly action: InputAction; readonly target: ListenerTarget }
+  /** A tap on a latching control: releases `action` if it is held, holds it if not. */
+  | { readonly kind: 'touchtoggle'; readonly action: InputAction; readonly target: ListenerTarget }
   | { readonly kind: 'gamepadpress'; readonly action: InputAction; readonly target: ListenerTarget }
   | { readonly kind: 'gamepadrelease'; readonly action: InputAction; readonly target: ListenerTarget }
   | { readonly kind: 'gamepadtick'; readonly axes: GamepadAxes }
@@ -763,6 +765,19 @@ const withTouchDown = (state: InputState, action: InputAction): InputState => {
   return withCodeDown(state, code)
 }
 
+/** A latch with no state of its own: `pressed` says which way the tap goes, so
+    `blur` and `clearHeld` cannot leave it out of step. */
+const withTouchToggle = (state: InputState, action: InputAction): InputState => {
+  const code = codeForTouchAction(state.bindings, action)
+  if (typeof code === 'undefined') {
+    return state
+  }
+  if (state.pressed.has(code)) {
+    return withCodeUp(state, code)
+  }
+  return withCodeDown(state, code)
+}
+
 /** The release half. Same resolution, same code space, same `withCodeUp`. */
 const withTouchUp = (state: InputState, action: InputAction): InputState => {
   const code = codeForTouchAction(state.bindings, action)
@@ -1010,6 +1025,8 @@ const applyInputEvent = (current: InputState, event: InputEvent): InputState => 
          the control sticks, and a stuck on-screen forward button is the
          touch spelling of the stuck-key report `clearHeld` was written for. */
       return unlessModalConsumed(event.target, current, () => withTouchUp(current, event.action))
+    case 'touchtoggle':
+      return unlessModalConsumed(event.target, current, () => withTouchToggle(current, event.action))
     case 'gamepadpress':
       return unlessModalConsumed(event.target, current, () => withTouchDown(current, event.action))
     case 'gamepadrelease':
