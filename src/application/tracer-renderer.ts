@@ -8,7 +8,7 @@ import {
 } from './render-presentation-surface.js'
 import type { RenderPresentationTexture } from './render-presentation-assets.js'
 import type { PresentationBasicMaterial } from './render-presentation-surface.js'
-import type { Tracer } from '../domain/hit-feedback.js'
+import type { Tracer, TracerId } from '../domain/hit-feedback.js'
 
 export type TracerRenderer = Readonly<{
   sceneObject: PresentationObject3D
@@ -32,7 +32,7 @@ export const createTracerRenderer = <
 ): TracerRenderer => {
   const sceneObject = new surface.Group()
   const material = new surface.LineBasicMaterial({ color: makePresentationColor(TRACER_COLOR) })
-  const lines = new Map<number, { readonly geometry: TGeometry; readonly object: PresentationObject3D }>()
+  const lines = new Map<TracerId, { readonly geometry: TGeometry; readonly object: PresentationObject3D }>()
 
   const add = ({ from, id, to }: Tracer): void => {
     const geometry = new surface.BufferGeometry()
@@ -46,7 +46,7 @@ export const createTracerRenderer = <
     lines.set(id, { geometry, object })
   }
 
-  const release = (keep: ReadonlySet<number>): void => {
+  const release = (keep: ReadonlySet<TracerId>): void => {
     for (const [id, line] of lines) {
       if (!keep.has(id)) {
         sceneObject.remove(line.object)

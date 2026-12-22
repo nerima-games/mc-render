@@ -9,25 +9,27 @@
  */
 import {
   CHUNK_SIZE,
-  type ChunkNeighbours,
   type ChunkView,
   type MeshConfig,
   type MeshLayers,
   type MeshRegion,
   meshChunkRegion,
 } from '@nerima-games/mc-meshing'
+import type { ChunkCoord } from '@nerima-games/mc-kernel'
 import { Result } from 'effect'
 
 type MeshingFailure = ReturnType<typeof meshChunkRegion> extends Result.Result<unknown, infer Failure> ? Failure : never
 
+/** The four side neighbours the chunk store supplies. Diagonal neighbours are not tracked. */
+type NeighbourSide = 'xNeg' | 'xPos' | 'zNeg' | 'zPos'
+
 export type RemeshInput = Readonly<{
   readonly chunk: ChunkView
-  readonly neighbours: ChunkNeighbours
+  readonly neighbours: Readonly<Partial<Record<NeighbourSide, ChunkView>>>
 }>
 
 type Cell = readonly [number, number, number]
 type CubeQuad = MeshLayers['opaque'][number]
-type NeighbourSide = keyof ChunkNeighbours
 
 /** The neighbour column each side shares with this chunk. */
 const BORDER: Readonly<Record<NeighbourSide, Readonly<{ axis: 'x' | 'z'; own: number; theirs: number }>>> = {
@@ -302,22 +304,28 @@ export type PartialRemesh = Readonly<{ layers: MeshLayers; region: MeshRegion }>
 
 export type PartialRemeshCache = Readonly<{
   /** `undefined` when there is nothing to splice into and the chunk needs a full mesh. */
-  remesh: (key: string, input: RemeshInput, config: MeshConfig) => Result.Result<PartialRemesh | undefined, MeshingFailure>
-  remember: (key: string, input: RemeshInput, layers: MeshLayers) => void
-  forget: (key: string) => void
+  remesh: (
+    coord: ChunkCoord,
+    input: RemeshInput,
+    config: MeshConfig,
+  ) => Result.Result<PartialRemesh | undefined, MeshingFailure>
+  remember: (coord: ChunkCoord, input: RemeshInput, layers: MeshLayers) => void
+  forget: (coord: ChunkCoord) => void
 }>
+
+const keyOf = ({ cx, cz }: ChunkCoord): string => `${cx},${cz}`
 
 export const makePartialRemeshCache = (): PartialRemeshCache => {
   const entries = new Map<string, Readonly<{ input: Retained; layers: MeshLayers }>>()
   return {
-    forget: (key) => {
-      entries.delete(key)
+    forget: (coord) => {
+      entries.delete(keyOf(coord))
     },
-    remember: (key, input, layers) => {
-      entries.set(key, { input: retain(input), layers })
+    remember: (coord, input, layers) => {
+      entries.set(keyOf(coord), { input: retain(input), layers })
     },
-    remesh: (key, input, config) => {
-      const entry = entries.get(key)
+    remesh: (coord, input, config) => {
+      const entry = entries.get(keyOf(coord))
       if (!entry || !sameShape(entry.input, input)) {
         return Result.succeed(undefined)
       }

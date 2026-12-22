@@ -1880,7 +1880,12 @@ describe('production post-processing', () => {
     }))
   }
 
+  const setDevicePixelRatio = (ratio: number): void => {
+    Object.defineProperty(globalThis, 'devicePixelRatio', { configurable: true, value: ratio })
+  }
+
   const setup = (overrides: Partial<ProductionPostProcessingOptions> = {}) => {
+    setDevicePixelRatio(1)
     let quality = QUALITY_PRESETS.high
     const reports: Array<ProductionRefractionReport> = []
     const renderer = new THREE.WebGLRenderer()
@@ -1890,7 +1895,6 @@ describe('production post-processing', () => {
     const unflagged = waterMesh(undefined)
     ;(scene.children as Array<unknown>).push(water, glass, unflagged)
     const session = createProductionPostProcessingFactory({
-      getDevicePixelRatio: () => 1,
       getQuality: () => quality,
       getViewport: () => ({ height: 8, width: 8 }),
       onRefraction: (report) => { reports.push(report) },
@@ -1921,7 +1925,7 @@ describe('production post-processing', () => {
 
     expect(reports.map(({ captured }) => captured)).toContain(true)
     expect(reports.map(({ captured }) => captured)).toContain(false)
-    expect(reports[0]).toMatchObject({ visibleWaterMeshCount: 1 })
+    expect(reports[0]?.water.visibleMeshCount).toBe(1)
     expect(refractionValid(water)).toBe(true)
     expect(water.material.uniforms['uRefractionMap']?.value).not.toBeNull()
     expect(water.material.uniforms['uResolution']?.value).toStrictEqual([8, 8])
@@ -1932,15 +1936,12 @@ describe('production post-processing', () => {
   })
 
   it('follows the quality and pixel ratio read at draw time', () => {
-    let devicePixelRatio = 1
-    const { renderer, reports, session, setQuality, water } = setup({
-      getDevicePixelRatio: () => devicePixelRatio,
-    })
+    const { renderer, reports, session, setQuality, water } = setup()
     session.render(chain)
     session.render(chain)
     expect(refractionValid(water)).toBe(true)
 
-    devicePixelRatio = 1.5
+    setDevicePixelRatio(1.5)
     session.render(chain)
     expect(renderer.pixelRatio).toBe(1.5)
     session.resize(16, 16)
@@ -1966,17 +1967,16 @@ describe('production post-processing', () => {
     session.dispose()
   })
 
-  it('reads the window pixel ratio and a host color filter when given nothing else', () => {
-    Object.defineProperty(globalThis, 'devicePixelRatio', { configurable: true, value: 2 })
+  it('reads a host color filter and works without a refraction observer', () => {
     let filterReads = 0
     const { renderer, session } = setup({
       getColorFilter: () => {
         filterReads += 1
         return { colorVisionCorrection: 'none' as const, underwater: false }
       },
-      getDevicePixelRatio: undefined as never,
       onRefraction: undefined as never,
     })
+    setDevicePixelRatio(2)
 
     session.render([...chain, { effects: [], pass: 'colorCorrection' }])
 

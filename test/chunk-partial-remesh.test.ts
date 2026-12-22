@@ -1,6 +1,6 @@
 import { describe, expect, it } from '@effect/vitest'
 import { BlockAxis, BlockId, LocalAxis, blockIdOf, type BlockType } from '@nerima-games/mc-kernel'
-import { meshChunk, type ChunkNeighbours, type ChunkView, type MeshLayers } from '@nerima-games/mc-meshing'
+import { meshChunk, type ChunkView, type MeshLayers } from '@nerima-games/mc-meshing'
 import { emptyBlocks, setBlockAt } from '@nerima-games/mc-worldgen/testing'
 import { Option, Result } from 'effect'
 import * as FastCheck from 'fast-check'
@@ -9,8 +9,9 @@ import { KERNEL_MESH_CONFIG } from '../src/application/chunk-store-mesher.js'
 import { chunkCoord } from './support/kernel-brands.js'
 
 type Edit = readonly [lx: number, y: number, lz: number, block: BlockType]
-type Side = keyof ChunkNeighbours
+type Side = 'xNeg' | 'xPos' | 'zNeg' | 'zPos'
 
+const ORIGIN = chunkCoord(0, 0)
 const PALETTE: ReadonlyArray<BlockType> = ['air', 'stone', 'dirt', 'glass', 'water', 'lava', 'oak_leaves', 'dandelion', 'torch', 'rail']
 const SIDE_OFFSETS: Readonly<Record<Side, readonly [number, number]>> = {
   xNeg: [-1, 0], xPos: [1, 0], zNeg: [0, -1], zPos: [0, 1],
@@ -71,8 +72,8 @@ const full = (input: RemeshInput): MeshLayers =>
 const partialAfter = (before: World, after: World) => {
   const cache = makePartialRemeshCache()
   const previous = inputOf(before)
-  cache.remember('0,0', previous, full(previous))
-  return Result.getOrThrow(cache.remesh('0,0', inputOf(after), KERNEL_MESH_CONFIG))
+  cache.remember(ORIGIN, previous, full(previous))
+  return Result.getOrThrow(cache.remesh(ORIGIN, inputOf(after), KERNEL_MESH_CONFIG))
 }
 
 // Few distinct columns and heights, so edits interact and reach neighbours.
@@ -126,11 +127,11 @@ describe('partial chunk re-meshing', () => {
   it('asks for a full mesh without a previous one, after forgetting, or when the neighbourhood changes', () => {
     const cache = makePartialRemeshCache()
     const alone = inputOf({ own: [[1, 1, 1, 'stone']], sides: {} })
-    const remesh = (input: RemeshInput) => Result.getOrThrow(cache.remesh('0,0', input, KERNEL_MESH_CONFIG))
+    const remesh = (input: RemeshInput) => Result.getOrThrow(cache.remesh(ORIGIN, input, KERNEL_MESH_CONFIG))
     expect(remesh(alone)).toBeUndefined()
-    cache.remember('0,0', alone, full(alone))
+    cache.remember(ORIGIN, alone, full(alone))
     expect(remesh(inputOf({ own: [], sides: { xPos: [] } }))).toBeUndefined()
-    cache.forget('0,0')
+    cache.forget(ORIGIN)
     expect(remesh(alone)).toBeUndefined()
   })
 
@@ -148,10 +149,10 @@ describe('partial chunk re-meshing', () => {
     const base = inputOf({ own: [[0, 1, 0, 'stone']], sides: { xNeg: [], xPos: [], zNeg: [], zPos: [] } })
     const cache = makePartialRemeshCache()
     const before = withStates(base, 0)
-    cache.remember('0,0', before, full(before))
-    const same = Result.getOrThrow(cache.remesh('0,0', before, KERNEL_MESH_CONFIG))
+    cache.remember(ORIGIN, before, full(before))
+    const same = Result.getOrThrow(cache.remesh(ORIGIN, before, KERNEL_MESH_CONFIG))
     expect(same?.region).toStrictEqual({ max: [0, 0, 0], min: [0, 0, 0] })
-    const changed = Result.getOrThrow(cache.remesh('0,0', withStates(base, 1), KERNEL_MESH_CONFIG))
+    const changed = Result.getOrThrow(cache.remesh(ORIGIN, withStates(base, 1), KERNEL_MESH_CONFIG))
     expect(changed?.region).toStrictEqual({ max: [16, 256, 16], min: [0, 0, 0] })
   })
 })

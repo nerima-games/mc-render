@@ -1,4 +1,5 @@
 import type { FaceDirection, LodLevel, MeshRegion } from '@nerima-games/mc-meshing'
+import { Brand } from 'effect'
 
 /** How the chunk's current geometry was produced. `region` is empty when no block changed. */
 export type ChunkRemesh =
@@ -7,18 +8,21 @@ export type ChunkRemesh =
 
 export type ChunkMeshInfo = Readonly<{ lod: LodLevel; remesh: ChunkRemesh }>
 
+export type QuadCount = Brand.Branded<number, 'QuadCount'>
+const quadCount = Brand.nominal<QuadCount>()
+
 /** Greedy quads, not unit faces, per ambient-occlusion level, 0 (unoccluded) to 3. */
-export type AmbientOcclusionCounts = readonly [number, number, number, number]
+export type AmbientOcclusionCounts = readonly [QuadCount, QuadCount, QuadCount, QuadCount]
 
 export type ChunkQuadCounts = Readonly<{
-  opaque: number
-  cutout: number
-  transparentSolid: number
-  water: number
-  fluid: number
-  crossPlant: number
-  blockShape: number
-  specialBlock: number
+  opaque: QuadCount
+  cutout: QuadCount
+  transparentSolid: QuadCount
+  water: QuadCount
+  fluid: QuadCount
+  crossPlant: QuadCount
+  blockShape: QuadCount
+  specialBlock: QuadCount
 }>
 
 export type ChunkMeshStatistics = ChunkMeshInfo & Readonly<{
@@ -59,7 +63,16 @@ const countOcclusion = (quads: ReadonlyArray<object>): ChunkMeshStatistics['ambi
       levels[quad.ao] = level + ONE
     }
   }
-  return counts
+  const branded = ([none, low, medium, high]: [number, number, number, number]): AmbientOcclusionCounts =>
+    [quadCount(none), quadCount(low), quadCount(medium), quadCount(high)]
+  return {
+    xNeg: branded(counts.xNeg),
+    xPos: branded(counts.xPos),
+    yNeg: branded(counts.yNeg),
+    yPos: branded(counts.yPos),
+    zNeg: branded(counts.zNeg),
+    zPos: branded(counts.zPos),
+  }
 }
 
 export const chunkMeshStatistics = ({
@@ -78,13 +91,13 @@ export const chunkMeshStatistics = ({
     ...renderLayers.water,
   ]),
   quads: {
-    blockShape: blockShapes.length,
-    crossPlant: crossPlants.length,
-    cutout: renderLayers.cutout.length,
-    fluid: fluids.length,
-    opaque: renderLayers.opaque.length,
-    specialBlock: specialBlocks.length,
-    transparentSolid: renderLayers.transparentSolid.length,
-    water: renderLayers.water.length,
+    blockShape: quadCount(blockShapes.length),
+    crossPlant: quadCount(crossPlants.length),
+    cutout: quadCount(renderLayers.cutout.length),
+    fluid: quadCount(fluids.length),
+    opaque: quadCount(renderLayers.opaque.length),
+    specialBlock: quadCount(specialBlocks.length),
+    transparentSolid: quadCount(renderLayers.transparentSolid.length),
+    water: quadCount(renderLayers.water.length),
   },
 })

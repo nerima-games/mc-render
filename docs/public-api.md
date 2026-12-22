@@ -133,7 +133,7 @@ refresh the active pass uniforms for the next draw (`src/browser.ts:1001,1927-19
 
 ### 1.4.1 出荷用のアダプタ（`./browser`）
 
-`createProductionPostProcessingFactory({ getQuality, getViewport, getColorFilter?, getDevicePixelRatio?, onRefraction? })`
+`createProductionPostProcessingFactory({ getQuality, getViewport, getColorFilter?, onRefraction? })`
 は `makeProductionWorldRenderer` に渡す `postProcessing` を返す。`getQuality` は描画のたびに読み、
 返るオブジェクトが前回と別なら composer を作り直すので、プリセットは同じオブジェクトを返し続ける。
 パスの並びは `setPostProcessingChain` で渡されたチェーンであり、初期値は空（何も描かない）。

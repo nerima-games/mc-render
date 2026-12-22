@@ -1,7 +1,8 @@
 import { describe, expect, it } from '@effect/vitest'
+import { DeltaTimeSecs } from '@nerima-games/mc-kernel'
 import * as THREE from 'three'
 import { createTracerRenderer } from '../src/application/tracer-renderer.js'
-import type { Tracer } from '../src/domain/hit-feedback.js'
+import { TracerId, type Tracer } from '../src/domain/hit-feedback.js'
 
 const surface = {
   ...THREE,
@@ -9,8 +10,8 @@ const surface = {
 }
 const tracer = (id: number): Tracer => ({
   from: { dimension: 'overworld', x: id, y: 2, z: 3 } as Tracer['from'],
-  id,
-  remainingSecs: 0.1,
+  id: TracerId(id),
+  remainingSecs: DeltaTimeSecs(0.1),
   to: { dimension: 'overworld', x: id + 1, y: 2, z: 3 } as Tracer['to'],
 })
 const segments = (object: unknown): ReadonlyArray<THREE.LineSegments> => {

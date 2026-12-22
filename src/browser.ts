@@ -136,7 +136,7 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import type { Viewport } from './domain/render-environment.js'
 import { createAdaptiveQualityState } from './domain/adaptive-quality.js'
 import { createSsimAdaptiveQualityState } from './domain/ssim-adaptive-quality.js'
-import { measureWaterVisibility } from './browser-water-visibility.js'
+import { type BrowserWaterVisibility, measureWaterVisibility } from './browser-water-visibility.js'
 
 export const DEFAULT_BLOCK_TEXTURE_ATLAS_URL: string = new URL('./assets/block-textures/atlas.png', import.meta.url).href
 export const DEFAULT_ITEM_ICON_ATLAS_URL: URL = new URL(ITEM_ICON_ATLAS_URL)
@@ -1424,8 +1424,7 @@ const renderRefractionScene = (
 
 export type ProductionRefractionReport = Readonly<{
   captured: boolean
-  screenRatio: number
-  visibleWaterMeshCount: number
+  water: BrowserWaterVisibility
 }>
 
 export type ProductionPostProcessingOptions = Readonly<{
@@ -1433,8 +1432,6 @@ export type ProductionPostProcessingOptions = Readonly<{
   getQuality: () => GraphicsQuality
   getViewport: () => Viewport
   getColorFilter?: () => ColorFilterInput
-  /** Defaults to `devicePixelRatio`. The preset's `pixelRatioCap` bounds it. */
-  getDevicePixelRatio?: () => number
   onRefraction?: (report: ProductionRefractionReport) => void
 }>
 
@@ -1495,10 +1492,8 @@ const prepareProductionComposer = ({ options, state, surface }: ProductionPostPr
   readonly quality: GraphicsQuality
 } => {
   const quality = options.getQuality()
-  const pixelRatio = browserResultValue(resolveBrowserPixelRatio(
-    quality.pixelRatioCap,
-    (options.getDevicePixelRatio ?? (() => globalThis.devicePixelRatio))(),
-  ))
+  // The preset's `pixelRatioCap` bounds the window's ratio.
+  const pixelRatio = browserResultValue(resolveBrowserPixelRatio(quality.pixelRatioCap, globalThis.devicePixelRatio))
   const ratioChanged = pixelRatio !== state.pixelRatio
   if (ratioChanged) {
     state.pixelRatio = pixelRatio
@@ -1591,8 +1586,9 @@ const captureProductionRefraction = (
   state.frameNumber += FRAME_NUMBER_INCREMENT
   collectWaterMeshes(surface.scene, state.waterMeshes)
   setProductionResolution(surface.renderer, state.waterMeshes)
-  const { screenRatio, visibleMeshCount } = browserResultValue(measureWaterVisibility(state.waterMeshes, surface.camera))
-  const report = { captured: false, screenRatio, visibleWaterMeshCount: visibleMeshCount }
+  const water = browserResultValue(measureWaterVisibility(state.waterMeshes, surface.camera))
+  const { screenRatio, visibleMeshCount } = water
+  const report = { captured: false, water }
   const enabled = quality.refractionThrottleFrames > 0 && browserResultValue(
     shouldRunRefractionRatioGate(visibleMeshCount, screenRatio, quality.refractionMinScreenRatio),
   )

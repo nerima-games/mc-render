@@ -1,4 +1,5 @@
-import type { DeltaTimeSecs, DomainEvent, WorldPosition } from '@nerima-games/mc-kernel'
+import { DeltaTimeSecs, type DomainEvent, type WorldPosition } from '@nerima-games/mc-kernel'
+import { Brand } from 'effect'
 
 /**
  * Hit-stop and projectile tracers, as a value the host advances once per frame.
@@ -8,10 +9,10 @@ import type { DeltaTimeSecs, DomainEvent, WorldPosition } from '@nerima-games/mc
  */
 
 export const HIT_FEEDBACK_POLICY = {
-  hitStopSecs: 0.06,
+  hitStopSecs: DeltaTimeSecs(0.06),
   maxTracers: 32,
   maxTrackedProjectiles: 128,
-  tracerLifetimeSecs: 0.12,
+  tracerLifetimeSecs: DeltaTimeSecs(0.12),
 } as const
 
 type LaunchedEvent = Extract<DomainEvent, { readonly _tag: 'ProjectileLaunched' }>
@@ -22,16 +23,19 @@ type ProjectileKey = LaunchedEvent['projectile']
 /** Environmental damage (falling, drowning, starving) is not a hit. */
 const COMBAT_CAUSES: ReadonlySet<string> = new Set(['explosion', 'generic', 'mob', 'projectile'])
 
+export type TracerId = Brand.Branded<number, 'TracerId'>
+export const TracerId = Brand.nominal<TracerId>()
+
 export type Tracer = Readonly<{
-  id: number
+  id: TracerId
   from: WorldPosition
   to: WorldPosition
-  remainingSecs: number
+  remainingSecs: DeltaTimeSecs
 }>
 
 export type HitFeedbackState = Readonly<{
-  hitStopRemainingSecs: number
-  nextTracerId: number
+  hitStopRemainingSecs: DeltaTimeSecs
+  nextTracerId: TracerId
   launches: ReadonlyMap<ProjectileKey, WorldPosition>
   tracers: ReadonlyArray<Tracer>
 }>
@@ -40,9 +44,9 @@ const NONE = 0
 const ONE = 1
 
 export const createHitFeedbackState = (): HitFeedbackState => ({
-  hitStopRemainingSecs: NONE,
+  hitStopRemainingSecs: DeltaTimeSecs(NONE),
   launches: new Map(),
-  nextTracerId: NONE,
+  nextTracerId: TracerId(NONE),
   tracers: [],
 })
 
@@ -85,7 +89,7 @@ const traceImpact = (state: HitFeedbackState, event: ImpactedEvent): HitFeedback
   return {
     ...next,
     launches,
-    nextTracerId: state.nextTracerId + ONE,
+    nextTracerId: TracerId(state.nextTracerId + ONE),
     tracers: [...state.tracers, tracer].slice(-HIT_FEEDBACK_POLICY.maxTracers),
   }
 }
@@ -115,10 +119,10 @@ export const applyHitFeedbackEvent = (state: HitFeedbackState, event: DomainEven
 
 export const advanceHitFeedback = (state: HitFeedbackState, deltaSecs: DeltaTimeSecs): HitFeedbackState => ({
   ...state,
-  hitStopRemainingSecs: Math.max(NONE, state.hitStopRemainingSecs - deltaSecs),
+  hitStopRemainingSecs: DeltaTimeSecs(Math.max(NONE, state.hitStopRemainingSecs - deltaSecs)),
   tracers: state.tracers
-    .map((tracer) => ({ ...tracer, remainingSecs: tracer.remainingSecs - deltaSecs }))
-    .filter((tracer) => tracer.remainingSecs > NONE),
+    .filter((tracer) => tracer.remainingSecs > deltaSecs)
+    .map((tracer) => ({ ...tracer, remainingSecs: DeltaTimeSecs(tracer.remainingSecs - deltaSecs) })),
 })
 
 export const isHitStopped = (state: HitFeedbackState): boolean => state.hitStopRemainingSecs > NONE

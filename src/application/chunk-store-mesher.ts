@@ -535,7 +535,7 @@ const withMesherCapabilities = (
   }
   const cancelChunk = (coord: ChunkCoord): Effect.Effect<void> => {
     lodTracker.remove(coord)
-    cache?.forget(`${coord.cx},${coord.cz}`)
+    cache?.forget(coord)
     return Effect.asVoid(options.workerPool?.cancel(`${coord.cx},${coord.cz}`) ?? Effect.void)
   }
   let enhancedMesher = Object.assign(mesher, { cancel: cancelChunk })
@@ -615,13 +615,13 @@ export const makeChunkStoreMesher = (
   const remeshPartially = (
     input: MeshingChunkInput,
     lod: LodLevel,
-    key: string,
+    coord: ChunkCoord,
   ): Effect.Effect<PartialRemesh | undefined, ChunkMesherError> => {
     if (cache === undefined || lod !== LOD_FINEST) {
-      cache?.forget(key)
+      cache?.forget(coord)
       return Effect.succeed(undefined)
     }
-    return Effect.fromResult(cache.remesh(key, input, config))
+    return Effect.fromResult(cache.remesh(coord, input, config))
   }
   const meshPreparedInput = (
     coord: ChunkCoord,
@@ -630,7 +630,7 @@ export const makeChunkStoreMesher = (
   ): Effect.Effect<ChunkMesh | undefined, ChunkMesherError> =>
     Effect.gen(function* () {
       const key = `${coord.cx},${coord.cz}`
-      const partial = yield* remeshPartially(input, lod, key)
+      const partial = yield* remeshPartially(input, lod, coord)
       let remesh: ChunkRemesh = { kind: 'full' }
       let layers = partial?.layers
       if (partial) {
@@ -642,7 +642,7 @@ export const makeChunkStoreMesher = (
         return undefined
       }
       if (lod === LOD_FINEST) {
-        cache?.remember(key, input, layers)
+        cache?.remember(coord, input, layers)
       }
       const mesh = Object.assign(assembleWorldgenMesh(input, config, layers), { info: { lod, remesh } })
       return lodTracker.remember(coord, lod, mesh)
