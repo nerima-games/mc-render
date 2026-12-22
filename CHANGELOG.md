@@ -1,5 +1,11 @@
 # @nerima-games/mc-render
 
+## 0.18.1
+
+### Patch Changes
+
+- Stop allocating a new GPU position buffer for the held tool on every update. The buffers are now rewritten in place when the field of view or aspect ratio changes.
+
 ## 0.18.0
 
 ### Minor Changes
