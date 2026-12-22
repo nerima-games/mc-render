@@ -209,6 +209,7 @@ export type {
 // Why that is a narrow interface rather than `"lib": ["DOM"]`.
 export * from './application/dom-surface.js'
 export * from './application/browser-input-adapter.js'
+export * from './application/touch-stick.js'
 export * from './application/gamepad-input-adapter.js'
 
 // --- Application: the THREE.js adapter --------------------------------------

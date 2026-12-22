@@ -229,6 +229,18 @@ export const resolveClickLanding = (
 export type TouchControlTarget = {
   readonly action: InputAction
   readonly target: unknown
+  /** `toggle`: each tap flips the action; lifting the finger does nothing. Omitted: held while touched. */
+  readonly mode?: 'toggle'
+}
+
+const findTouchControl = (
+  controls: ReadonlyArray<TouchControlTarget>,
+  target: unknown,
+): TouchControlTarget | undefined => {
+  if (typeof target === 'undefined' || target === null) {
+    return
+  }
+  return controls.find((control) => control.target === target)
 }
 
 /**
@@ -252,12 +264,7 @@ export type TouchControlTarget = {
 export const resolveTouchControl = (
   controls: ReadonlyArray<TouchControlTarget>,
   target: unknown,
-): InputAction | undefined => {
-  if (typeof target === 'undefined' || target === null) {
-    return
-  }
-  return controls.find((control) => control.target === target)?.action
-}
+): InputAction | undefined => findTouchControl(controls, target)?.action
 
 /**
  * Everything the adapter needs from the world outside `dispatch`.
@@ -501,11 +508,17 @@ const translateTouchEdge = (
   input: DomTranslationInput,
 ): InputEvent | undefined => {
   const { context, event, planned } = input
-  const action = resolveTouchControl(context.touchControls ?? [], event.target)
-  if (typeof action === 'undefined') {
+  const control = findTouchControl(context.touchControls ?? [], event.target)
+  if (typeof control === 'undefined') {
     return
   }
-  return { action, kind, target: planned.target }
+  if (control.mode !== 'toggle') {
+    return { action: control.action, kind, target: planned.target }
+  }
+  if (kind === 'touchpress') {
+    return { action: control.action, kind: 'touchtoggle', target: planned.target }
+  }
+  return
 }
 
 export const translateDomEvent = (
@@ -693,8 +706,14 @@ const dispatchTouchPress = (
   if (state.touchActions.has(contact.identifier)) {
     return
   }
-  const action = resolveTouchControl(state.touchControls, contact.target)
-  if (typeof action === 'undefined') {
+  const control = findTouchControl(state.touchControls, contact.target)
+  if (typeof control === 'undefined') {
+    return
+  }
+  const { action } = control
+  if (control.mode === 'toggle') {
+    /* Not tracked by identifier: a latch has nothing to release on lift. */
+    state.runSync(state.input.dispatch({ action, kind: 'touchtoggle', target }))
     return
   }
   state.touchActions.set(contact.identifier, action)
@@ -1167,22 +1186,22 @@ export type TouchControlTargets<Target = unknown> = Readonly<Partial<Record<Touc
  */
 const NO_UNAVAILABLE_TOUCH_ACTIONS = 0
 
-export type TouchControlRosterError =
+export type TouchControlRosterError<Action extends InputAction = TouchControlAction> =
   | {
       readonly _tag: 'TouchControlRosterError'
       readonly reason: 'unbound-actions'
-      readonly actions: ReadonlyArray<TouchControlAction>
+      readonly actions: ReadonlyArray<Action>
     }
   | {
       readonly _tag: 'TouchControlRosterError'
       readonly reason: 'missing-target'
-      readonly action: TouchControlAction
+      readonly action: Action
     }
   | {
       readonly _tag: 'TouchControlRosterError'
       readonly reason: 'shared-target'
-      readonly owner: TouchControlAction
-      readonly action: TouchControlAction
+      readonly owner: Action
+      readonly action: Action
     }
 
 type TouchControlRosterResultShape =
@@ -1236,19 +1255,19 @@ export const TouchControlRosterResultSchema: Schema.Codec<
   }),
 ])
 
-type TouchControlRosterEntry = {
-  readonly action: TouchControlAction
+type TouchControlRosterEntry<Action extends InputAction> = {
+  readonly action: Action
   readonly target: unknown
-  readonly owners: Map<unknown, TouchControlAction>
+  readonly owners: Map<unknown, Action>
   readonly roster: TouchControlTarget[]
 }
 
-const appendTouchControlTarget = ({
+const appendTouchControlTarget = <Action extends InputAction>({
   action,
   target,
   owners,
   roster,
-}: TouchControlRosterEntry): TouchControlRosterError | undefined => {
+}: TouchControlRosterEntry<Action>): TouchControlRosterError<Action> | undefined => {
   if (target === null || target === undefined) {
     return { _tag: 'TouchControlRosterError', action, reason: 'missing-target' }
   }
@@ -1257,15 +1276,29 @@ const appendTouchControlTarget = ({
     return { _tag: 'TouchControlRosterError', action, owner, reason: 'shared-target' }
   }
   owners.set(target, action)
-  roster.push({ action, target })
+  if (action === 'sneak') {
+    roster.push({ action, mode: 'toggle', target })
+  } else {
+    roster.push({ action, target })
+  }
   return undefined
 }
 
-export const createTouchControlRoster = <Target>(
-  targets: TouchControlTargets<Target>,
-  bindings: Bindings = defaultBindings(),
-): Result.Result<ReadonlyArray<TouchControlTarget>, TouchControlRosterError> => {
-  const unavailable = unboundTouchActions(bindings, TOUCH_CONTROL_ACTIONS)
+type TouchControlRosterRequest<Action extends InputAction> = {
+  readonly actions: ReadonlyArray<Action>
+  readonly targets: Readonly<Partial<Record<Action, unknown>>>
+  readonly bindings: Bindings
+}
+
+const buildTouchControlRoster = <Action extends InputAction>({
+  actions,
+  targets,
+  bindings,
+}: TouchControlRosterRequest<Action>): Result.Result<
+  ReadonlyArray<TouchControlTarget>,
+  TouchControlRosterError<Action>
+> => {
+  const unavailable = unboundTouchActions(bindings, actions)
   if (unavailable.length > NO_UNAVAILABLE_TOUCH_ACTIONS) {
     return Result.fail({
       _tag: 'TouchControlRosterError',
@@ -1274,15 +1307,61 @@ export const createTouchControlRoster = <Target>(
     })
   }
 
-  const owners = new Map<unknown, TouchControlAction>()
+  const owners = new Map<unknown, Action>()
   const roster: TouchControlTarget[] = []
-  for (const action of TOUCH_CONTROL_ACTIONS) {
+  for (const action of actions) {
     const error = appendTouchControlTarget({ action, owners, roster, target: targets[action] })
     if (typeof error !== 'undefined') {
       return Result.fail(error)
     }
   }
   return Result.succeed(roster)
+}
+
+export const createTouchControlRoster = <Target>(
+  targets: TouchControlTargets<Target>,
+  bindings: Bindings = defaultBindings(),
+): Result.Result<ReadonlyArray<TouchControlTarget>, TouchControlRosterError> =>
+  buildTouchControlRoster({ actions: TOUCH_CONTROL_ACTIONS, bindings, targets })
+
+/** The buttons a HUD with a movement stick must draw. */
+export const TOUCH_STICK_CONTROL_ACTIONS: readonly ['jump', 'sneak', 'openInventory', 'escape'] = [
+  'jump',
+  'sneak',
+  'openInventory',
+  'escape',
+] as const satisfies ReadonlyArray<InputAction>
+
+export type TouchStickControlAction = (typeof TOUCH_STICK_CONTROL_ACTIONS)[number] | 'attack' | 'use'
+
+/** `attack` and `use` are optional: a host may drive them by gesture instead of a button. */
+export type TouchStickControlTargets<Target = unknown> = Readonly<
+  Partial<Record<TouchStickControlAction, Target>>
+>
+
+const OPTIONAL_TOUCH_STICK_CONTROL_ACTIONS = ['attack', 'use'] as const
+
+/**
+ * The roster for a HUD whose movement comes from `advanceTouchStick`.
+ *
+ * Validates like `createTouchControlRoster`. The `sneak` entry is a `toggle`;
+ * read `isActionActive('sneak')` to draw its latched state.
+ */
+export const createTouchStickControlRoster = <Target>(
+  targets: TouchStickControlTargets<Target>,
+  bindings: Bindings = defaultBindings(),
+): Result.Result<
+  ReadonlyArray<TouchControlTarget>,
+  TouchControlRosterError<TouchStickControlAction>
+> => {
+  const drawn = OPTIONAL_TOUCH_STICK_CONTROL_ACTIONS.filter(
+    (action) => typeof targets[action] !== 'undefined',
+  )
+  return buildTouchControlRoster<TouchStickControlAction>({
+    actions: [...TOUCH_STICK_CONTROL_ACTIONS, ...drawn],
+    bindings,
+    targets,
+  })
 }
 
 /**

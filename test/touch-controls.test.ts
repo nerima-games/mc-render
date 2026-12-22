@@ -80,12 +80,14 @@ import {
   advanceTouchLook,
   consumeTouchLook,
   createTouchControlRoster,
+  createTouchStickControlRoster,
   TouchControlRosterResultSchema,
   installInputListeners,
   resetTouchLook,
   resolveClickLanding,
   resolveTouchControl,
   TOUCH_CONTROL_ACTIONS,
+  TOUCH_STICK_CONTROL_ACTIONS,
   TOUCH_LOOK_CONTROLLER_IDLE,
   translateDomEvent,
   TRANSLATED_DOM_EVENTS,
@@ -869,5 +871,131 @@ describe('advanceTouchLook / consumeTouchLook / resetTouchLook', () => {
           expect(resetTouchLook(midDrag, reason), reason).toEqual(TOUCH_LOOK_CONTROLLER_IDLE)
         }
       }),
+  )
+})
+
+describe('the latching sneak button', () => {
+  const sneakButton = { name: 'sneak-button' }
+  const controls: ReadonlyArray<TouchControlTarget> = [
+    { action: 'sneak', mode: 'toggle', target: sneakButton },
+  ]
+  const toggle = { action: 'sneak', kind: 'touchtoggle', target: GAMEPLAY_LISTENER_TARGET } as const
+  const install = Effect.gen(function* () {
+    const listeners = new Map<string, DomListener>()
+    const target = {
+      addEventListener: (type: string, listener: DomListener) => {
+        listeners.set(type, listener)
+      },
+      removeEventListener: () => {},
+    }
+    const input = yield* makeInputService()
+    installInputListeners(
+      { document: { ...target, pointerLockElement: null }, window: target },
+      input,
+      { runSync: Effect.runSync, touchControls: controls },
+    )
+    const fire = (type: string, identifier: number): void => {
+      listeners.get(type)?.({
+        changedTouches: [{ identifier, target: sneakButton }],
+        preventDefault: () => {},
+        target: sneakButton,
+      })
+    }
+    return { fire, input }
+  })
+
+  it.effect('flips on each tap and ignores the finger lifting', () =>
+    Effect.gen(function* () {
+      const { fire, input } = yield* install
+      fire('touchstart', 1)
+      fire('touchend', 1)
+      expect(yield* input.isActionActive('sneak')).toBe(true)
+      fire('touchstart', 2)
+      fire('touchcancel', 2)
+      expect(yield* input.isActionActive('sneak')).toBe(false)
+    }),
+  )
+
+  it.effect('needs only one tap to latch again after clearHeld or blur dropped it', () =>
+    Effect.gen(function* () {
+      const input = yield* makeInputService()
+      for (const drop of [input.clearHeld, input.dispatch({ kind: 'blur' })]) {
+        yield* input.dispatch(toggle)
+        yield* drop
+        expect(yield* input.isActionActive('sneak')).toBe(false)
+        yield* input.dispatch(toggle)
+        expect(yield* input.isActionActive('sneak')).toBe(true)
+        yield* input.dispatch(toggle)
+      }
+    }),
+  )
+
+  it.effect('does nothing when the action is bound to nothing', () =>
+    Effect.gen(function* () {
+      const stripped: Bindings = { ...defaultBindings() }
+      Reflect.deleteProperty(stripped, 'sneak')
+      const input = yield* makeInputService(stripped)
+      yield* input.dispatch(toggle)
+      expect(yield* input.isActionActive('sneak')).toBe(false)
+    }),
+  )
+
+  it.effect('translates a press to touchtoggle and a lift to nothing', () =>
+    Effect.sync(() => {
+      const context = { pointerLockHeld: false, touchControls: controls }
+      expect(translateDomEvent(planned('touchstart'), domEvent(sneakButton), context)).toStrictEqual(toggle)
+      expect(translateDomEvent(planned('touchend'), domEvent(sneakButton), context)).toBeUndefined()
+    }),
+  )
+})
+
+describe('createTouchStickControlRoster', () => {
+  const required = {
+    escape: { name: 'pause' },
+    jump: { name: 'jump' },
+    openInventory: { name: 'inventory' },
+    sneak: { name: 'sneak' },
+  }
+
+  it.effect('builds the four required buttons with sneak latching', () =>
+    Effect.sync(() => {
+      const result = createTouchStickControlRoster(required)
+      expect(Result.isSuccess(result)).toBe(true)
+      if (Result.isSuccess(result)) {
+        expect(result.success.map((control) => control.action)).toStrictEqual([...TOUCH_STICK_CONTROL_ACTIONS])
+        expect(result.success.filter((control) => control.mode === 'toggle')).toStrictEqual([
+          { action: 'sneak', mode: 'toggle', target: required.sneak },
+        ])
+      }
+    }),
+  )
+
+  it.effect('adds attack and use when the host draws them', () =>
+    Effect.sync(() => {
+      const result = createTouchStickControlRoster({ ...required, attack: {}, use: {} })
+      expect(Result.isSuccess(result) && result.success.map((control) => control.action)).toStrictEqual([
+        ...TOUCH_STICK_CONTROL_ACTIONS,
+        'attack',
+        'use',
+      ])
+    }),
+  )
+
+  it.effect('rejects a missing, shared or unbound control', () =>
+    Effect.sync(() => {
+      const { sneak: _sneak, ...withoutSneak } = required
+      const stripped: Bindings = { ...defaultBindings() }
+      Reflect.deleteProperty(stripped, 'sneak')
+      const failures = [
+        createTouchStickControlRoster(withoutSneak),
+        createTouchStickControlRoster({ ...required, use: required.jump }),
+        createTouchStickControlRoster(required, stripped),
+      ].map((result) => Result.isFailure(result) && result.failure)
+      expect(failures).toStrictEqual([
+        { _tag: 'TouchControlRosterError', action: 'sneak', reason: 'missing-target' },
+        { _tag: 'TouchControlRosterError', action: 'use', owner: 'jump', reason: 'shared-target' },
+        { _tag: 'TouchControlRosterError', actions: ['sneak'], reason: 'unbound-actions' },
+      ])
+    }),
   )
 })
