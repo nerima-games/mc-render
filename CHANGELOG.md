@@ -1,5 +1,11 @@
 # @nerima-games/mc-render
 
+## 0.19.0
+
+### Minor Changes
+
+- Add a touch movement stick (`advanceTouchStick`, `resetTouchStick`, `TOUCH_STICK_IDLE`), a latching sneak button (`TouchControlTarget.mode`, the `touchtoggle` input event) and `createTouchStickControlRoster`. Existing touch APIs behave as before.
+
 ## 0.18.2
 
 ### Patch Changes
