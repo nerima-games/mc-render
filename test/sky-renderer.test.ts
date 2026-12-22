@@ -25,7 +25,7 @@ import {
 import { SKY_DAY_LENGTH_TICKS } from '../src/domain/sky-rendering.js'
 
 // Dome, horizon, sun and moon: everything that must draw before the terrain.
-const EXPECTED_UNTESTED_DEPTH_MATERIALS = 4
+const EXPECTED_UNTESTED_DEPTH_MATERIALS = 2
 const CAMERA_X = 12
 const CAMERA_Y = 70
 const CAMERA_Z = -5

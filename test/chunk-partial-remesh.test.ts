@@ -1,5 +1,5 @@
 import { describe, expect, it } from '@effect/vitest'
-import { BlockAxis, BlockId, LocalAxis, blockIdOf, type BlockType } from '@nerima-games/mc-kernel'
+import { BlockAxis, BlockId, LocalAxis, blockIdOf, encodeBlockState, type BlockType } from '@nerima-games/mc-kernel'
 import { meshChunk, type ChunkView, type MeshLayers } from '@nerima-games/mc-meshing'
 import { emptyBlocks, setBlockAt } from '@nerima-games/mc-worldgen/testing'
 import { Option, Result } from 'effect'
@@ -136,23 +136,29 @@ describe('partial chunk re-meshing', () => {
   })
 
   it('tracks block states in the chunk and in neighbour borders', () => {
-    const withStates = (input: RemeshInput, state: number): RemeshInput => {
-      const stated = (chunk: ChunkView): ChunkView => ({
+    const door = Option.getOrThrow(blockIdOf('door'))
+    const opened = Result.getOrThrow(encodeBlockState(BlockId(door), { open: true }))
+    const base = inputOf({ own: [[0, 1, 0, 'door']], sides: { xNeg: [[15, 40, 5, 'door']] } })
+    const withStates = (ownState: number, borderState: number): RemeshInput => {
+      const stated = (chunk: ChunkView, state: number): ChunkView => ({
         ...chunk,
-        blockStates: new Uint32Array(chunk.blocks.length).fill(state),
+        blockStates: Uint32Array.from(chunk.blocks, (block) => (block === door ? state : 0)),
       })
       return {
-        chunk: stated(input.chunk),
-        neighbours: Object.fromEntries(Object.entries(input.neighbours).map(([side, chunk]) => [side, stated(chunk)])),
+        chunk: stated(base.chunk, ownState),
+        neighbours: { xNeg: stated(base.neighbours.xNeg!, borderState) },
       }
     }
-    const base = inputOf({ own: [[0, 1, 0, 'stone']], sides: { xNeg: [], xPos: [], zNeg: [], zPos: [] } })
-    const cache = makePartialRemeshCache()
-    const before = withStates(base, 0)
-    cache.remember(ORIGIN, before, full(before))
-    const same = Result.getOrThrow(cache.remesh(ORIGIN, before, KERNEL_MESH_CONFIG))
-    expect(same?.region).toStrictEqual({ max: [0, 0, 0], min: [0, 0, 0] })
-    const changed = Result.getOrThrow(cache.remesh(ORIGIN, withStates(base, 1), KERNEL_MESH_CONFIG))
-    expect(changed?.region).toStrictEqual({ max: [16, 256, 16], min: [0, 0, 0] })
+    const regionBetween = (next: RemeshInput) => {
+      const cache = makePartialRemeshCache()
+      const previous = withStates(0, 0)
+      cache.remember(ORIGIN, previous, full(previous))
+      return Result.getOrThrow(cache.remesh(ORIGIN, next, KERNEL_MESH_CONFIG))?.region
+    }
+
+    expect(opened).not.toBe(0)
+    expect(regionBetween(withStates(0, 0))).toStrictEqual({ max: [0, 0, 0], min: [0, 0, 0] })
+    expect(regionBetween(withStates(opened, 0))).toStrictEqual({ max: [2, 3, 2], min: [0, 0, 0] })
+    expect(regionBetween(withStates(0, opened))).toStrictEqual({ max: [1, 42, 7], min: [0, 39, 4] })
   })
 })

@@ -1874,7 +1874,7 @@ describe('production post-processing', () => {
     return new THREE.Mesh(geometry, new THREE.ShaderMaterial({
       uniforms: {
         uRefractionMap: { value: null },
-        uRefractionValid: { value: false },
+        uRefractionValid: { value: 0 },
         uResolution: { value: [1, 1] },
       },
     }))
@@ -1926,20 +1926,20 @@ describe('production post-processing', () => {
     expect(reports.map(({ captured }) => captured)).toContain(true)
     expect(reports.map(({ captured }) => captured)).toContain(false)
     expect(reports[0]?.water.visibleMeshCount).toBe(1)
-    expect(refractionValid(water)).toBe(true)
+    expect(refractionValid(water)).toBe(1)
     expect(water.material.uniforms['uRefractionMap']?.value).not.toBeNull()
     expect(water.material.uniforms['uResolution']?.value).toStrictEqual([8, 8])
-    expect(refractionValid(glass)).toBe(false)
+    expect(refractionValid(glass)).toBe(0)
 
     session.dispose()
-    expect(refractionValid(water)).toBe(false)
+    expect(refractionValid(water)).toBe(0)
   })
 
   it('follows the quality and pixel ratio read at draw time', () => {
     const { renderer, reports, session, setQuality, water } = setup()
     session.render(chain)
     session.render(chain)
-    expect(refractionValid(water)).toBe(true)
+    expect(refractionValid(water)).toBe(1)
 
     setDevicePixelRatio(1.5)
     session.render(chain)
@@ -1949,7 +1949,7 @@ describe('production post-processing', () => {
     setQuality(QUALITY_PRESETS.low)
     session.render(chain)
     expect(reports.at(-1)?.captured).toBe(false)
-    expect(refractionValid(water)).toBe(false)
+    expect(refractionValid(water)).toBe(0)
     session.dispose()
   })
 
@@ -1958,12 +1958,12 @@ describe('production post-processing', () => {
     setQuality(QUALITY_PRESETS.ultra)
     session.render(chain)
     session.render(chain)
-    expect(refractionValid(water)).toBe(true)
+    expect(refractionValid(water)).toBe(1)
 
     setQuality(QUALITY_PRESETS.high)
     session.render(chain)
 
-    expect(refractionValid(water)).toBe(false)
+    expect(refractionValid(water)).toBe(0)
     session.dispose()
   })
 
