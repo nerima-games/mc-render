@@ -1,33 +1,44 @@
 import { HELD_TOOL_SIDE, type HeldToolViewEncoded, heldToolPixels } from '../domain/held-tool-view.js'
 import {
-  type PresentationBasicMaterial, type PresentationMaterial, type PresentationObject3D, RENDER_PRESENTATION_SIDE,
-  type RenderPresentationSurface, makePresentationColor, makePresentationItemSize,
+  type PresentationBasicMaterial, type PresentationItemSize, type PresentationMaterial, type PresentationObject3D,
+  RENDER_PRESENTATION_SIDE, type RenderPresentationSurface, makePresentationColor, makePresentationItemSize,
 } from './render-presentation-surface.js'
+import type { ThreeBufferGeometry, ThreeDynamicBufferAttribute } from './three-surface.js'
 import type { RenderPresentationTexture } from './render-presentation-assets.js'
 import { Result } from 'effect'
-import type { ThreeBufferGeometry } from './three-surface.js'
 
 type MutableTexture = RenderPresentationTexture & { needsUpdate: boolean; generateMipmaps: boolean; magFilter: number; minFilter: number; dispose: () => void }
 type HeldToolSurface<TTexture extends RenderPresentationTexture, TGeometry extends ThreeBufferGeometry, TBasic extends PresentationBasicMaterial<TTexture>, TLine extends PresentationMaterial, TPoints extends PresentationMaterial> =
-  RenderPresentationSurface<TTexture, TGeometry, TBasic, TLine, TPoints> & {
+  Omit<RenderPresentationSurface<TTexture, TGeometry, TBasic, TLine, TPoints>, 'BufferAttribute'> & {
+    readonly BufferAttribute: new (array: Float32Array, itemSize: PresentationItemSize) => ThreeDynamicBufferAttribute
     readonly DataTexture: new (data: Uint8Array, width: number, height: number) => TTexture & MutableTexture
     readonly NearestFilter: number
   }
-type AttributeSurface = Pick<RenderPresentationSurface, 'BufferAttribute'>
 type ToolFrame = Readonly<{ view: HeldToolViewEncoded; spinRadians: number; effectiveFov: number; aspect: number }>
 type ToolError = Readonly<{ kind: 'invalid-held-tool' }>
 type Rectangle = Readonly<{ left: number; right: number; top: number; bottom: number; depth: number }>
 type Dimensions = Readonly<{ halfWidth: number; halfHeight: number; depth: number }>
-type ItemResource = Readonly<{ object: PresentationObject3D; geometry: ThreeBufferGeometry; material: PresentationMaterial }>
+type Lens = Readonly<{ effectiveFov: number; aspect: number }>
+type ItemResource = Readonly<{
+  object: PresentationObject3D
+  geometry: ThreeBufferGeometry
+  material: PresentationMaterial
+  position: ThreeDynamicBufferAttribute
+  positions: Float32Array
+}>
 type MapView = Extract<HeldToolViewEncoded, { kind: 'map' }>
-type Resources = { object: PresentationObject3D; item: ItemResource; mask: ItemResource; data: Uint8Array; texture: MutableTexture; mapCache: MapView | undefined }
+type Resources = { object: PresentationObject3D; item: ItemResource; mask: ItemResource; data: Uint8Array; texture: MutableTexture; mapCache: MapView | undefined; lens: Lens | undefined }
 
 const ZERO = 0
 const ONE = 1
 const TWO = 2
 const THREE = 3
+const SIX = 6
 const CHANNELS = 4
 const SEGMENTS = 64
+const CORNER_ANGLES = 4
+const QUAD_LENGTH = SIX * THREE
+const CURTAIN_LENGTH = (SEGMENTS + CORNER_ANGLES) * SIX * THREE
 const CIRCLE_FRACTION = 0.82
 const OUTER_EXPANSION = 1.01
 const WHITE = 0xffffff
@@ -81,25 +92,36 @@ export type HeldToolRenderer = Readonly<{
   dispose: () => void
 }>
 
+const makePositions = <TTexture extends RenderPresentationTexture, TGeometry extends ThreeBufferGeometry, TBasic extends PresentationBasicMaterial<TTexture>, TLine extends PresentationMaterial, TPoints extends PresentationMaterial>(
+  surface: HeldToolSurface<TTexture, TGeometry, TBasic, TLine, TPoints>, length: number, geometry: ThreeBufferGeometry,
+): Readonly<{ position: ThreeDynamicBufferAttribute; positions: Float32Array }> => {
+  const positions = new Float32Array(length)
+  const position = new surface.BufferAttribute(positions, makePresentationItemSize(THREE))
+  geometry.setAttribute('position', position)
+  return { position, positions }
+}
+
 const makeItem = <TTexture extends RenderPresentationTexture, TGeometry extends ThreeBufferGeometry, TBasic extends PresentationBasicMaterial<TTexture>, TLine extends PresentationMaterial, TPoints extends PresentationMaterial>(
   surface: HeldToolSurface<TTexture, TGeometry, TBasic, TLine, TPoints>, texture: TTexture & MutableTexture,
 ): ItemResource => {
   const geometry = new surface.BufferGeometry()
   geometry.setAttribute('uv', new surface.BufferAttribute(UV, makePresentationItemSize(TWO)))
+  const { position, positions } = makePositions(surface, QUAD_LENGTH, geometry)
   const material = new surface.MeshBasicMaterial({ color: makePresentationColor(WHITE), depthTest: false, depthWrite: false, map: texture, side: RENDER_PRESENTATION_SIDE.double, transparent: true })
   const object = new surface.Mesh(geometry, material)
   Object.assign(object, { renderOrder: ITEM_ORDER })
-  return { geometry, material, object }
+  return { geometry, material, object, position, positions }
 }
 
 const makeMask = <TTexture extends RenderPresentationTexture, TGeometry extends ThreeBufferGeometry, TBasic extends PresentationBasicMaterial<TTexture>, TLine extends PresentationMaterial, TPoints extends PresentationMaterial>(
   surface: HeldToolSurface<TTexture, TGeometry, TBasic, TLine, TPoints>,
 ): ItemResource => {
   const geometry = new surface.BufferGeometry()
+  const { position, positions } = makePositions(surface, CURTAIN_LENGTH, geometry)
   const material = new surface.MeshBasicMaterial({ color: makePresentationColor(BLACK), depthTest: false, depthWrite: false, side: RENDER_PRESENTATION_SIDE.double })
   const object = new surface.Mesh(geometry, material)
   Object.assign(object, { renderOrder: MASK_ORDER })
-  return { geometry, material, object }
+  return { geometry, material, object, position, positions }
 }
 
 const makeResources = <TTexture extends RenderPresentationTexture, TGeometry extends ThreeBufferGeometry, TBasic extends PresentationBasicMaterial<TTexture>, TLine extends PresentationMaterial, TPoints extends PresentationMaterial>(
@@ -114,19 +136,27 @@ const makeResources = <TTexture extends RenderPresentationTexture, TGeometry ext
   object.add(item.object, mask.object)
   item.object.visible = false
   mask.object.visible = false
-  return { data, item, mapCache: undefined, mask, object, texture }
-}
-
-const updateGeometry = (surface: AttributeSurface, resources: Resources, dimensions: Dimensions): void => {
-  const { halfWidth, halfHeight, depth } = dimensions
-  const box = { bottom: halfHeight * ITEM_BOTTOM, depth, left: halfWidth * ITEM_LEFT, right: halfWidth * ITEM_RIGHT, top: halfHeight * ITEM_TOP }
-  resources.item.geometry.setAttribute('position', new surface.BufferAttribute(quad(box), makePresentationItemSize(THREE)))
-  resources.mask.geometry.setAttribute('position', new surface.BufferAttribute(curtain(dimensions), makePresentationItemSize(THREE)))
+  return { data, item, lens: undefined, mapCache: undefined, mask, object, texture }
 }
 
 const dimensionsFor = (frame: ToolFrame): Dimensions => {
   const halfHeight = Math.tan(frame.effectiveFov * Math.PI / HALF_TURN) * -DEPTH
   return { depth: DEPTH, halfHeight, halfWidth: halfHeight * frame.aspect }
+}
+
+const writePositions = (resource: ItemResource, positions: Float32Array): void => {
+  resource.positions.set(positions)
+  resource.position.needsUpdate = true
+}
+
+const updateGeometry = (resources: Resources, frame: ToolFrame): void => {
+  if (resources.lens?.effectiveFov === frame.effectiveFov && resources.lens.aspect === frame.aspect) { return }
+  const dimensions = dimensionsFor(frame)
+  const { halfWidth, halfHeight, depth } = dimensions
+  const box = { bottom: halfHeight * ITEM_BOTTOM, depth, left: halfWidth * ITEM_LEFT, right: halfWidth * ITEM_RIGHT, top: halfHeight * ITEM_TOP }
+  writePositions(resources.item, quad(box))
+  writePositions(resources.mask, curtain(dimensions))
+  resources.lens = { aspect: frame.aspect, effectiveFov: frame.effectiveFov }
 }
 
 const validFrame = (frame: ToolFrame): boolean => Number.isFinite(frame.effectiveFov) && frame.effectiveFov > ZERO &&
@@ -177,12 +207,12 @@ const updatePixels = (resources: Resources, frame: ToolFrame): Result.Result<voi
   return Result.succeed(undefined)
 }
 
-const updateResources = (surface: AttributeSurface, resources: Resources, frame: ToolFrame): Result.Result<void, ToolError> => {
+const updateResources = (resources: Resources, frame: ToolFrame): Result.Result<void, ToolError> => {
   clearVisibility(resources)
   const updated = updatePixels(resources, frame)
   if (Result.isFailure(updated)) { return Result.fail(updated.failure) }
   if (!validFrame(frame)) { return Result.fail({ kind: 'invalid-held-tool' }) }
-  updateGeometry(surface, resources, dimensionsFor(frame))
+  updateGeometry(resources, frame)
   setVisibility(resources, frame.view)
   return Result.succeed(undefined)
 }
@@ -200,5 +230,5 @@ export const createHeldToolRenderer = <TTexture extends RenderPresentationTextur
   surface: HeldToolSurface<TTexture, TGeometry, TBasic, TLine, TPoints>,
 ): HeldToolRenderer => {
   const resources = makeResources<TTexture, TGeometry, TBasic, TLine, TPoints>(surface)
-  return { dispose: () => disposeResources(resources), object: resources.object, update: (frame) => updateResources(surface, resources, frame) }
+  return { dispose: () => disposeResources(resources), object: resources.object, update: (frame) => updateResources(resources, frame) }
 }

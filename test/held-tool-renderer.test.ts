@@ -43,6 +43,53 @@ describe('held tool renderer', () => {
     }
   })
 
+  it('keeps the same position attributes while the field of view and aspect are unchanged', () => {
+    const renderer = createHeldToolRenderer(surface)
+    const group = renderer.object as THREE.Group
+    const item = group.children[0] as THREE.Mesh<THREE.BufferGeometry>
+    const mask = group.children[1] as THREE.Mesh<THREE.BufferGeometry>
+    const view = { kind: 'spyglass' as const, active: true }
+    expect(Result.isSuccess(renderer.update({ ...frame, view }))).toBe(true)
+    const itemPosition = item.geometry.getAttribute('position') as THREE.BufferAttribute
+    const maskPosition = mask.geometry.getAttribute('position') as THREE.BufferAttribute
+    const itemVersion = itemPosition.version
+    const maskVersion = maskPosition.version
+    for (let repeat = 0; repeat < 3; repeat += 1) {
+      expect(Result.isSuccess(renderer.update({ ...frame, view }))).toBe(true)
+    }
+    expect(item.geometry.getAttribute('position')).toBe(itemPosition)
+    expect(mask.geometry.getAttribute('position')).toBe(maskPosition)
+    expect(itemPosition.version).toBe(itemVersion)
+    expect(maskPosition.version).toBe(maskVersion)
+    renderer.dispose()
+  })
+
+  it('rewrites the same position attributes when the aspect changes', () => {
+    const renderer = createHeldToolRenderer(surface)
+    const group = renderer.object as THREE.Group
+    const item = group.children[0] as THREE.Mesh<THREE.BufferGeometry>
+    const mask = group.children[1] as THREE.Mesh<THREE.BufferGeometry>
+    const view = { kind: 'spyglass' as const, active: true }
+    expect(Result.isSuccess(renderer.update({ ...frame, aspect: 1, view }))).toBe(true)
+    const itemPosition = item.geometry.getAttribute('position') as THREE.BufferAttribute
+    const maskPosition = mask.geometry.getAttribute('position') as THREE.BufferAttribute
+    const itemBefore = Array.from(itemPosition.array)
+    const maskBefore = Array.from(maskPosition.array)
+    const itemVersion = itemPosition.version
+    const maskVersion = maskPosition.version
+    expect(Result.isSuccess(renderer.update({ ...frame, aspect: 16 / 9, view }))).toBe(true)
+    expect(item.geometry.getAttribute('position')).toBe(itemPosition)
+    expect(mask.geometry.getAttribute('position')).toBe(maskPosition)
+    expect(itemPosition.array).not.toEqual(itemBefore)
+    expect(maskPosition.array).not.toEqual(maskBefore)
+    expect(itemPosition.version).toBeGreaterThan(itemVersion)
+    expect(maskPosition.version).toBeGreaterThan(maskVersion)
+    const height = Math.tan(75 * Math.PI / 360) * 0.2
+    const rightEdge = Math.max(...Array.from(itemPosition.array).filter((_value, index) => index % 3 === 0))
+    expect(rightEdge).toBeCloseTo(height * 16 / 9 * 0.92, 6)
+    renderer.dispose()
+  })
+
   it('reuses unchanged map pixels and detects mutations, invalid input, and tool changes', () => {
     const renderer = createHeldToolRenderer(surface)
     const pixels: Array<number | null> = Array.from({ length: 128 * 128 }, () => null)
