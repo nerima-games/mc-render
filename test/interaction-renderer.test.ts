@@ -34,6 +34,7 @@ class FakeAttribute implements PresentationBufferAttribute {
   readonly count: number
   readonly array: Float32Array
   readonly itemSize: number
+  needsUpdate = false
 
   constructor(array: Float32Array, itemSize: number) {
     this.array = array

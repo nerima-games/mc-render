@@ -40,6 +40,7 @@ import { ParticleService, ParticleServiceLive, ParticleServicePoolAccess } from 
 import { type ParticleSystem, makeParticleSystem } from './particle-system.js'
 import type {
   PresentationBasicMaterial,
+  PresentationItemSize,
   PresentationMaterial,
   RenderPresentationSurface,
 } from './render-presentation-surface.js'
@@ -58,6 +59,7 @@ import { SKY_DAY_LENGTH_TICKS, SKY_MOON_PHASE_COUNT } from '../domain/sky-render
 import { type SkyRenderer, createSkyRenderer } from './sky-renderer.js'
 import type {
   ThreeBufferGeometry,
+  ThreeDynamicBufferAttribute,
   ThreeEuler,
   ThreeInstancedBufferGeometry,
   ThreeInstancedSurface,
@@ -309,7 +311,8 @@ export type ProductionPresentationSurface<
   TBasicMaterial extends PresentationBasicMaterial<TTexture>,
   TLineMaterial extends PresentationMaterial,
   TPointsMaterial extends PresentationMaterial,
-> = RenderPresentationSurface<TTexture, TGeometry, TBasicMaterial, TLineMaterial, TPointsMaterial> & {
+> = Omit<RenderPresentationSurface<TTexture, TGeometry, TBasicMaterial, TLineMaterial, TPointsMaterial>, 'BufferAttribute'> & {
+  readonly BufferAttribute: new (array: Float32Array, itemSize: PresentationItemSize) => ThreeDynamicBufferAttribute
   readonly DataTexture: new (
     data: Uint8Array | Uint8ClampedArray,
     width: number,
