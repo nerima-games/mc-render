@@ -46,38 +46,77 @@ const NONE = 0
 const cellIndex = (height: number, lx: number, y: number, lz: number): number =>
   y + height * (lz + CHUNK_SIZE * lx)
 
-/** A copy of one neighbour that keeps the shared column and drops the rest. */
-const borderOnly = (view: ChunkView, side: NeighbourSide): ChunkView => {
+/** The one column of a neighbour that this chunk's geometry reads, `CHUNK_SIZE * height` cells. */
+type Border = Readonly<{
+  coord: ChunkView['coord']
+  height: number
+  blocks: Uint16Array
+  states: Uint32Array | undefined
+}>
+
+type Retained = Readonly<{
+  chunk: ChunkView
+  borders: Readonly<Partial<Record<NeighbourSide, Border>>>
+}>
+
+/** Where each border column starts in the neighbour's full storage. */
+const columnStarts = (height: number, side: NeighbourSide): ReadonlyArray<number> => {
   const { axis, theirs } = BORDER[side]
-  const blocks = new Uint16Array(view.blocks.length)
-  const states = view.blockStates && new Uint32Array(view.blockStates.length)
-  for (let along = NONE; along < CHUNK_SIZE; along += ONE) {
-    let lx = along
-    let lz = theirs
+  return Array.from({ length: CHUNK_SIZE }, (_, along) => {
     if (axis === 'x') {
-      lx = theirs
-      lz = along
+      return cellIndex(height, theirs, NONE, along)
     }
-    const start = cellIndex(view.height, lx, NONE, lz)
-    blocks.set(view.blocks.subarray(start, start + view.height), start)
-    states?.set(view.blockStates!.subarray(start, start + view.height), start)
-  }
-  const copy: ChunkView = { blocks, coord: view.coord, height: view.height }
-  if (states) {
-    return { ...copy, blockStates: states }
-  }
-  return copy
+    return cellIndex(height, along, NONE, theirs)
+  })
 }
 
-const retain = ({ chunk, neighbours }: RemeshInput): RemeshInput => {
-  const borders: { -readonly [Side in NeighbourSide]?: ChunkView } = {}
+const compact = (view: ChunkView, side: NeighbourSide): Border => {
+  const { height } = view
+  const blocks = new Uint16Array(CHUNK_SIZE * height)
+  const states = view.blockStates && new Uint32Array(CHUNK_SIZE * height)
+  columnStarts(height, side).forEach((start, along) => {
+    blocks.set(view.blocks.subarray(start, start + height), along * height)
+    states?.set(view.blockStates!.subarray(start, start + height), along * height)
+  })
+  return { blocks, coord: view.coord, height, states }
+}
+
+/** A full-size view holding only the border column, for meshing the previous geometry. */
+const expand = ({ blocks, coord, height, states }: Border, side: NeighbourSide): ChunkView => {
+  const cells = CHUNK_SIZE * CHUNK_SIZE * height
+  const full = new Uint16Array(cells)
+  const fullStates = states && new Uint32Array(cells)
+  columnStarts(height, side).forEach((start, along) => {
+    full.set(blocks.subarray(along * height, (along + ONE) * height), start)
+    fullStates?.set(states!.subarray(along * height, (along + ONE) * height), start)
+  })
+  const view: ChunkView = { blocks: full, coord, height }
+  if (fullStates) {
+    return { ...view, blockStates: fullStates }
+  }
+  return view
+}
+
+const retain = ({ chunk, neighbours }: RemeshInput): Retained => {
+  const borders: Partial<Record<NeighbourSide, Border>> = {}
   for (const side of SIDES) {
     const view = neighbours[side]
     if (view) {
-      borders[side] = borderOnly(view, side)
+      borders[side] = compact(view, side)
     }
   }
-  return { chunk, neighbours: borders }
+  return { borders, chunk }
+}
+
+const expandRetained = ({ borders, chunk }: Retained): RemeshInput => {
+  const neighbours: { -readonly [Side in NeighbourSide]?: ChunkView } = {}
+  for (const side of SIDES) {
+    const border = borders[side]
+    if (border) {
+      neighbours[side] = expand(border, side)
+    }
+  }
+  return { chunk, neighbours }
 }
 
 type Bounds = { readonly min: [number, number, number]; readonly max: [number, number, number] }
@@ -117,32 +156,37 @@ const scanOwn = (before: ChunkView, after: ChunkView, bounds: Bounds): void => {
   }
 }
 
-const scanSide = (before: ChunkView, after: ChunkView, side: NeighbourSide, bounds: Bounds): void => {
-  const { axis, own, theirs } = BORDER[side]
-  for (let along = NONE; along < CHUNK_SIZE; along += ONE) {
+const scanSide = (before: Border, after: ChunkView, side: NeighbourSide, bounds: Bounds): void => {
+  const { axis, own } = BORDER[side]
+  columnStarts(after.height, side).forEach((start, along) => {
+    let target: readonly [number, number] = [along, own]
     if (axis === 'x') {
-      scanColumn(before, after, { bounds, source: [theirs, along], target: [own, along] })
-    } else {
-      scanColumn(before, after, { bounds, source: [along, theirs], target: [along, own] })
+      target = [own, along]
     }
-  }
+    for (let y = NONE; y < after.height; y += ONE) {
+      const kept = along * after.height + y
+      if (before.blocks[kept] !== after.blocks[start + y] || before.states?.[kept] !== after.blockStates?.[start + y]) {
+        include(bounds, [target[0], y, target[1]])
+      }
+    }
+  })
 }
 
-const sameShape = (before: RemeshInput, after: RemeshInput): boolean =>
+const sameShape = (before: Retained, after: RemeshInput): boolean =>
   before.chunk.height === after.chunk.height &&
-  SIDES.every((side) => (before.neighbours[side] === undefined) === (after.neighbours[side] === undefined))
+  SIDES.every((side) => (before.borders[side] === undefined) === (after.neighbours[side] === undefined))
 
 const EMPTY_REGION: MeshRegion = { max: [0, 0, 0], min: [0, 0, 0] }
 
 /** The box of cells whose geometry may differ, clipped to this chunk. */
-const dirtyRegionBetween = (before: RemeshInput, after: RemeshInput): MeshRegion => {
+const dirtyRegionBetween = (before: Retained, after: RemeshInput): MeshRegion => {
   const bounds: Bounds = {
     max: [Number.NEGATIVE_INFINITY, Number.NEGATIVE_INFINITY, Number.NEGATIVE_INFINITY],
     min: [Number.POSITIVE_INFINITY, Number.POSITIVE_INFINITY, Number.POSITIVE_INFINITY],
   }
   scanOwn(before.chunk, after.chunk, bounds)
   for (const side of SIDES) {
-    const previous = before.neighbours[side]
+    const previous = before.borders[side]
     const next = after.neighbours[side]
     if (previous && next) {
       scanSide(previous, next, side, bounds)
@@ -264,7 +308,7 @@ export type PartialRemeshCache = Readonly<{
 }>
 
 export const makePartialRemeshCache = (): PartialRemeshCache => {
-  const entries = new Map<string, Readonly<{ input: RemeshInput; layers: MeshLayers }>>()
+  const entries = new Map<string, Readonly<{ input: Retained; layers: MeshLayers }>>()
   return {
     forget: (key) => {
       entries.delete(key)
@@ -278,10 +322,11 @@ export const makePartialRemeshCache = (): PartialRemeshCache => {
         return Result.succeed(undefined)
       }
       const region = dirtyRegionBetween(entry.input, input)
+      const previous = expandRetained(entry.input)
       return Result.map(
         Result.all({
           fresh: meshChunkRegion(input.chunk, input.neighbours, config, region),
-          stale: meshChunkRegion(entry.input.chunk, entry.input.neighbours, config, region),
+          stale: meshChunkRegion(previous.chunk, previous.neighbours, config, region),
         }),
         ({ fresh, stale }) => ({
           layers: splice(entry.layers, { fresh: fresh.layers, region, stale: stale.layers }),

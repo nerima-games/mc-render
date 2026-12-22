@@ -1484,6 +1484,8 @@ const disposeProductionComposer = (state: ProductionPostProcessingState): void =
     state.composer.dispose()
   }
   state.composer = undefined
+  // The water must not keep sampling the texture that is about to be freed.
+  setProductionRefraction(state.waterMeshes, null)
   state.refractionTarget?.dispose()
   state.refractionTarget = undefined
 }
@@ -1613,9 +1615,8 @@ const createProductionPostProcessingSession = (
   const { options, state } = session
   return {
     dispose: () => {
-      setProductionRefraction(state.waterMeshes, null)
-      state.waterMeshes.clear()
       disposeProductionComposer(state)
+      state.waterMeshes.clear()
     },
     render: (chain) => {
       const { composer, quality } = prepareProductionComposer(session)

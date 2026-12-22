@@ -7,7 +7,7 @@ export type ChunkRemesh =
 
 export type ChunkMeshInfo = Readonly<{ lod: LodLevel; remesh: ChunkRemesh }>
 
-/** Faces per ambient-occlusion level, 0 (unoccluded) to 3. */
+/** Greedy quads, not unit faces, per ambient-occlusion level, 0 (unoccluded) to 3. */
 export type AmbientOcclusionCounts = readonly [number, number, number, number]
 
 export type ChunkQuadCounts = Readonly<{

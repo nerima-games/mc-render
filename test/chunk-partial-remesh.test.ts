@@ -11,7 +11,7 @@ import { chunkCoord } from './support/kernel-brands.js'
 type Edit = readonly [lx: number, y: number, lz: number, block: BlockType]
 type Side = keyof ChunkNeighbours
 
-const PALETTE: ReadonlyArray<BlockType> = ['air', 'stone', 'dirt', 'glass', 'water', 'oak_leaves', 'dandelion', 'torch']
+const PALETTE: ReadonlyArray<BlockType> = ['air', 'stone', 'dirt', 'glass', 'water', 'lava', 'oak_leaves', 'dandelion', 'torch', 'rail']
 const SIDE_OFFSETS: Readonly<Record<Side, readonly [number, number]>> = {
   xNeg: [-1, 0], xPos: [1, 0], zNeg: [0, -1], zPos: [0, 1],
 }
@@ -75,19 +75,22 @@ const partialAfter = (before: World, after: World) => {
   return Result.getOrThrow(cache.remesh('0,0', inputOf(after), KERNEL_MESH_CONFIG))
 }
 
-// A small box touching the west and north borders, so edits interact and reach neighbours.
+// Few distinct columns and heights, so edits interact and reach neighbours.
 const editArbitrary = (lx: FastCheck.Arbitrary<number>, lz: FastCheck.Arbitrary<number>) => FastCheck.tuple(
   lx,
   FastCheck.integer({ max: 4, min: 0 }),
   lz,
   FastCheck.constantFrom(...PALETTE),
 )
-const near = FastCheck.integer({ max: 4, min: 0 })
+// Both edges of the chunk, so every neighbour border is next to some edit.
+const near = FastCheck.constantFrom(0, 1, 2, 3, 12, 13, 14, 15)
 const ownEdits = FastCheck.array(editArbitrary(near, near), { maxLength: 60 })
 const worldArbitrary = FastCheck.record({
   own: ownEdits,
   sides: FastCheck.record({
     xNeg: FastCheck.array(editArbitrary(FastCheck.constant(15), near), { maxLength: 10 }),
+    xPos: FastCheck.array(editArbitrary(FastCheck.constant(0), near), { maxLength: 10 }),
+    zPos: FastCheck.array(editArbitrary(near, FastCheck.constant(0)), { maxLength: 10 }),
     zNeg: FastCheck.array(editArbitrary(near, FastCheck.constant(15)), { maxLength: 10 }),
   }),
 })
@@ -100,7 +103,9 @@ describe('partial chunk re-meshing', () => {
           own: [...before.own, ...change.own.slice(0, 4)],
           sides: {
             xNeg: [...(before.sides.xNeg ?? []), ...(change.sides.xNeg ?? []).slice(0, 2)],
+            xPos: [...(before.sides.xPos ?? []), ...(change.sides.xPos ?? []).slice(0, 2)],
             zNeg: [...(before.sides.zNeg ?? []), ...(change.sides.zNeg ?? []).slice(0, 2)],
+            zPos: [...(before.sides.zPos ?? []), ...(change.sides.zPos ?? []).slice(0, 2)],
           },
         }
         const partial = partialAfter(before, after)

@@ -1952,6 +1952,20 @@ describe('production post-processing', () => {
     session.dispose()
   })
 
+  it('unbinds the refraction texture when a quality change frees it between captures', () => {
+    const { session, setQuality, water } = setup()
+    setQuality(QUALITY_PRESETS.ultra)
+    session.render(chain)
+    session.render(chain)
+    expect(refractionValid(water)).toBe(true)
+
+    setQuality(QUALITY_PRESETS.high)
+    session.render(chain)
+
+    expect(refractionValid(water)).toBe(false)
+    session.dispose()
+  })
+
   it('reads the window pixel ratio and a host color filter when given nothing else', () => {
     Object.defineProperty(globalThis, 'devicePixelRatio', { configurable: true, value: 2 })
     let filterReads = 0

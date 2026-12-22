@@ -135,7 +135,9 @@ refresh the active pass uniforms for the next draw (`src/browser.ts:1001,1927-19
 
 `createProductionPostProcessingFactory({ getQuality, getViewport, getColorFilter?, getDevicePixelRatio?, onRefraction? })`
 は `makeProductionWorldRenderer` に渡す `postProcessing` を返す。`getQuality` は描画のたびに読み、
-返る値が変わると composer を作り直す。同じ getter を `renderModule` に渡すと、チェーンと composer が一緒に切り替わる。
+返るオブジェクトが前回と別なら composer を作り直すので、プリセットは同じオブジェクトを返し続ける。
+パスの並びは `setPostProcessingChain` で渡されたチェーンであり、初期値は空（何も描かない）。
+同じ getter を渡した `renderModule` の `render:post-fx` が毎フレーム渡すので、`renderModule` を使わないホストは自分で渡す。
 水面の屈折プリパスもこのアダプタが持ち、`onRefraction` が毎フレームの実行有無と水面の画面占有率を通知する。
 参照描画、`readPixels`、SSIM、GPU 時間の計測はしない。
 
@@ -145,7 +147,8 @@ refresh the active pass uniforms for the next draw (`src/browser.ts:1001,1927-19
 
 `applyHitFeedbackEvent(state, event)` と `advanceHitFeedback(state, deltaSecs)` は hit-stop と弾道を値で持つ。
 ホストは `isHitStopped(state)` の間 `draw` を呼ばない（シミュレーションは進める）。
-弾道は `createTracerRenderer(surface)` の `sceneObject` を scene に追加し、`update(state.tracers)` で描く。
+弾道は `createTracerRenderer(surface)` の `sceneObject` を scene に追加し、`update` に表示中の dimension の
+tracer を渡して描く。
 粒子は §1.6、被弾方向の表示は interaction renderer の `damageDirection` / `damageIntensity` が担う。
 
 ## 1.5 Particle requests and pools
