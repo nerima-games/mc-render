@@ -17,10 +17,16 @@ describe('texture atlas parity', () => {
     expect(Object.keys(TILE_BY_BLOCK_NAME).toSorted()).toStrictEqual([...BLOCK_TYPES].toSorted())
     for (const blockName of BLOCK_TYPES) {
       for (const role of FACE_ROLES) {
-        const tile = Result.getOrThrow(tileIndexForBlockName(blockName, role))
-        expect(tile, `${blockName}.${role}`).toBe(TILE_BY_BLOCK_NAME[blockName][role])
-        expect(tile, `${blockName}.${role}`).toBeLessThan(blockTextureManifest.tileCount)
+        const declared = TILE_BY_BLOCK_NAME[blockName][role]
+        const looked = Result.match(tileIndexForBlockName(blockName, role), {
+          onFailure: ({ reason }) => reason,
+          onSuccess: (tile) => tile,
+        })
+        expect(declared, `${blockName}.${role}`).toBeLessThan(blockTextureManifest.tileCount)
+        // A staged plant has no tile until the caller names its growth stage.
+        expect([declared, 'missing-texture-stage'], `${blockName}.${role}`).toContain(looked)
       }
     }
+    expect(Math.max(...referencedTileIndices())).toBeLessThan(blockTextureManifest.tileCount)
   })
 })

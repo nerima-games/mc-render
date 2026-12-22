@@ -1954,15 +1954,18 @@ describe('production post-processing', () => {
   })
 
   it('unbinds the refraction texture when a quality change frees it between captures', () => {
-    const { session, setQuality, water } = setup()
+    const { reports, session, setQuality, water } = setup()
     setQuality(QUALITY_PRESETS.ultra)
+    session.render(chain)
     session.render(chain)
     session.render(chain)
     expect(refractionValid(water)).toBe(1)
 
+    // The fourth frame is between two captures of the `high` preset.
     setQuality(QUALITY_PRESETS.high)
     session.render(chain)
 
+    expect(reports.at(-1)?.captured).toBe(false)
     expect(refractionValid(water)).toBe(0)
     session.dispose()
   })
