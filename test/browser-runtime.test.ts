@@ -1970,6 +1970,17 @@ describe('production post-processing', () => {
     session.dispose()
   })
 
+  it('does not add a resolution uniform to a water material that declares none', () => {
+    const { session, water } = setup()
+    Reflect.deleteProperty(water.material.uniforms, 'uResolution')
+
+    session.render(chain)
+
+    expect(water.material.uniforms).not.toHaveProperty('uResolution')
+    expect(refractionValid(water)).toBe(1)
+    session.dispose()
+  })
+
   it('reads a host color filter and works without a refraction observer', () => {
     let filterReads = 0
     const { renderer, session } = setup({
