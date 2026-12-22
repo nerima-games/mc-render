@@ -142,7 +142,7 @@ describe('partial chunk re-meshing', () => {
     const withStates = (ownState: number, borderState: number): RemeshInput => {
       const stated = (chunk: ChunkView, state: number): ChunkView => ({
         ...chunk,
-        blockStates: Uint32Array.from(chunk.blocks, (block) => (block === door ? state : 0)),
+        blockStates: Uint32Array.from(chunk.blocks, (block) => state * Number(block === door)),
       })
       return {
         chunk: stated(base.chunk, ownState),
