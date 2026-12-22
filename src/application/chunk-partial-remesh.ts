@@ -81,12 +81,14 @@ const columnStarts = (height: number, side: NeighbourSide): ReadonlyArray<number
 }
 
 const compact = (view: ChunkView, side: NeighbourSide): Border => {
-  const { height } = view
+  const { blockStates, height } = view
   const blocks = new Uint16Array(CHUNK_SIZE * height)
-  const states = view.blockStates && new Uint32Array(CHUNK_SIZE * height)
+  const states = blockStates && new Uint32Array(CHUNK_SIZE * height)
   columnStarts(height, side).forEach((start, along) => {
     blocks.set(view.blocks.subarray(start, start + height), along * height)
-    states?.set(view.blockStates!.subarray(start, start + height), along * height)
+    if (blockStates) {
+      states?.set(blockStates.subarray(start, start + height), along * height)
+    }
   })
   return { blocks, coord: view.coord, height, states }
 }
@@ -98,7 +100,9 @@ const expand = ({ blocks, coord, height, states }: Border, side: NeighbourSide):
   const fullStates = states && new Uint32Array(cells)
   columnStarts(height, side).forEach((start, along) => {
     full.set(blocks.subarray(along * height, (along + ONE) * height), start)
-    fullStates?.set(states!.subarray(along * height, (along + ONE) * height), start)
+    if (states) {
+      fullStates?.set(states.subarray(along * height, (along + ONE) * height), start)
+    }
   })
   const view: ChunkView = { blocks: full, coord, height }
   if (fullStates) {
