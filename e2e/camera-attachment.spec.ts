@@ -49,11 +49,26 @@ test('production camera attachments and presentation draw correctly', async ({ p
       let effect = root.makeProductionWorldRenderer(surface, canvas, { height: SIZE, width: SIZE }, new THREE.Texture())
       if (browser) { effect = production.makeProductionWorldRenderer(surface, canvas, { height: SIZE, width: SIZE }, new THREE.Texture(), {}, surface) }
       const renderer = await Effect.runPromise(effect)
-      const withCamera = await capture(renderer, canvas)
-      graph.scene!.remove(graph.camera!)
-      const withoutCamera = await capture(renderer, canvas)
-      await Effect.runPromise(renderer.dispose)
-      return withCamera.some((value, index) => value !== withoutCamera[index])
+      const renderPair = async () => {
+        const inspect = (withCamera: Uint8Array, withoutCamera: Uint8Array) => {
+          const isRed = (index: number) => withCamera[index] === RED && withCamera[index + ONE] === ZERO && withCamera[index + TWO] === ZERO
+          return {
+            backgroundVisible: withCamera.some((_value, index) => index % CHANNELS === ZERO && !isRed(index)),
+            changed: withCamera.some((value, index) => value !== withoutCamera[index]),
+            redVisible: withCamera.some((_value, index) => index % CHANNELS === ZERO && isRed(index)),
+          }
+        }
+        const marker = new THREE.Mesh(new THREE.PlaneGeometry(HALF, HALF), new THREE.MeshBasicMaterial({ color: 0xff0000 }))
+        const finish = async () => { await Effect.runPromise(renderer.dispose); marker.geometry.dispose(); marker.material.dispose() }
+        marker.position.z = -ONE
+        await Effect.runPromise(renderer.attachSceneObject(marker))
+        const withCamera = await capture(renderer, canvas)
+        graph.scene!.remove(graph.camera!)
+        const withoutCamera = await capture(renderer, canvas)
+        await finish()
+        return inspect(withCamera, withoutCamera)
+      }
+      return renderPair()
     }
     const redAttachment = async () => {
       const canvas = makeCanvas()
@@ -67,9 +82,11 @@ test('production camera attachments and presentation draw correctly', async ({ p
       object.material.dispose()
       return pixels.some((value, index) => index % CHANNELS === ZERO && value === RED && pixels[index + ONE] === ZERO && pixels[index + TWO] === ZERO)
     }
-    return { armVisible: await compareCamera(true), emptyCameraChanged: await compareCamera(false), redVisible: await redAttachment() }
+    return { browser: await compareCamera(true), redVisible: await redAttachment(), root: await compareCamera(false) }
   }, SETTINGS)
   expect(result.redVisible).toBe(true)
-  expect(result.armVisible).toBe(true)
-  expect(result.emptyCameraChanged).toBe(false)
+  expect(result.browser.changed).toBe(true)
+  expect(result.root.changed).toBe(false)
+  expect(result.root.redVisible).toBe(true)
+  expect(result.root.backgroundVisible).toBe(true)
 })

@@ -1,11 +1,5 @@
 # 公開API
 
-## 持ち物の道具の描画
-
-root の `createHeldToolRenderer` は Three.js 互換の構造を受け取り、`HeldToolRenderer` を返す。`object` を `WorldRenderer.attachCameraObject` で取り付け、各フレームで `update` に道具の view、回転角、実効視野角、画面の縦横比を渡す。`update` の失敗は `Result` で返る。不要になったら object を取り外し、`dispose` で資源を解放する。
-
-Three.js の namespace を渡す場合は、`BufferGeometry` を `THREE.BufferGeometry<THREE.NormalBufferAttributes>` のサブクラスに置き換えた構造を使う。これは browser entry と同じ型の取り扱いである。
-
 plan.md §3.9 は主要な公開APIを
 
 > `WorldRenderer`（chunk ダーティ購読→メッシュ更新）、ポストFXチェーン、`InputService`、
@@ -1117,6 +1111,12 @@ resize listener と renderer/material の解放責務は従来どおり scope fi
 呼び出し側は `@nerima-games/mc-kernel` から直接 import する。恒星（`end` の星空）は
 色の差し替えではなく新規のジオメトリなので、この変更には含めていない — 次の変更のための
 フックとして `RenderEnvironmentPlan.dimension` フィールドだけが値に残る。
+
+### 持ち物の道具の描画
+
+root の `createHeldToolRenderer` は Three.js 互換の構造を受け取り、`HeldToolRenderer` を返す。`object` を `WorldRenderer.attachCameraObject` で取り付け、各フレームで `update` に道具の view、回転角、実効視野角、画面の縦横比を渡す。`update` の失敗は `Result` で返る。不要になったら object を取り外し、`dispose` で資源を解放する。
+
+Three.js の namespace を渡す場合は、`BufferGeometry` を `THREE.BufferGeometry<THREE.NormalBufferAttributes>` のサブクラスに置き換えた構造を使う。これは browser entry と同じ型の取り扱いである。
 
 ### 3.1 購読先は決まった — mc-sim ではなく mc-worldgen
 
