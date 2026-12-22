@@ -336,6 +336,7 @@ export const makeFakeThree = (): FakeThree => {
       let pendingPosition: readonly [number, number, number] = [0, 0, 0]
       let projectionUpdates = 0
       const self: FakeCamera = {
+        visible: true,
         fov,
         near,
         far,

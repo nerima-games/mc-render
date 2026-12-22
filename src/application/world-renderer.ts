@@ -1910,6 +1910,7 @@ export const makeWorldRenderer = <
         settings.nearPlane,
         settings.farPlane,
       )
+      scene.add(camera)
       const postProcessing = options.postProcessing?.({ camera, renderer, scene, viewport })
       return { ...settings, camera, materials: createChunkMaterials(), postProcessing, renderer, scene }
     }
@@ -2678,6 +2679,7 @@ export const makeWorldRenderer = <
                 ops.releaseRegionLayers(region.layers)
               }
               regionState.regions.clear()
+              scene.remove(camera)
               ops.disposeSharedMaterials()
             }),
           ),

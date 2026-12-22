@@ -280,11 +280,8 @@ export type ThreeScene = {
  * directions. This is the supertype `render` speaks in;
  * `ThreePerspectiveCamera` below is what the mirror writes to.
  */
-export type ThreeCamera = {
-  readonly position: ThreeVector3
+export type ThreeCamera = ThreeObject3D & {
   readonly rotation: ThreeEuler
-  add(object: ThreeObject3D): unknown
-  remove(object: ThreeObject3D): unknown
 }
 
 /** The camera members the mirror writes, plus the projection it invalidates. */
