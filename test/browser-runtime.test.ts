@@ -1981,7 +1981,7 @@ describe('production post-processing', () => {
     })
     setDevicePixelRatio(2)
 
-    session.render([...chain, { effects: [], pass: 'colorCorrection' }])
+    session.render([...chain, { effects: ['bloom'], pass: 'composite' }, { effects: [], pass: 'colorCorrection' }])
 
     expect(renderer.pixelRatio).toBeGreaterThan(1)
     expect(filterReads).toBeGreaterThan(0)

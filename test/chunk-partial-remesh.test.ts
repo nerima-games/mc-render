@@ -117,6 +117,21 @@ describe('partial chunk re-meshing', () => {
     )
   })
 
+  it('cuts merged quads that reach past the re-meshed box', () => {
+    const span = [4, 5, 6, 7, 8, 9, 10, 11]
+    const cube: ReadonlyArray<Edit> = span.flatMap((lx) => span.flatMap((dy) => span.map((lz): Edit =>
+      [lx, dy + 20, lz, 'stone'])))
+    const faceCentres: ReadonlyArray<Edit> = [
+      [3, 27, 7, 'stone'], [12, 27, 7, 'stone'], [7, 23, 7, 'stone'],
+      [7, 32, 7, 'stone'], [7, 27, 3, 'stone'], [7, 27, 12, 'stone'],
+    ]
+    for (const added of faceCentres) {
+      const after: World = { own: [...cube, added], sides: {} }
+      const partial = partialAfter({ own: cube, sides: {} }, after)
+      expect(canonical(partial!.layers)).toStrictEqual(canonical(full(inputOf(after))))
+    }
+  })
+
   it('bounds the re-meshed box to one cell around the change', () => {
     const before: World = { own: [[8, 10, 8, 'stone']], sides: {} }
     expect(partialAfter(before, { own: [...before.own, [3, 20, 4, 'stone']], sides: {} })?.region)
