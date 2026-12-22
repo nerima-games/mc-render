@@ -1972,7 +1972,7 @@ describe('production post-processing', () => {
     const { renderer, session } = setup({
       getColorFilter: () => {
         filterReads += 1
-        return { colorVisionCorrection: 'none' as const, underwater: false }
+        return { colorVisionCorrection: 'off' as const, underwater: false }
       },
       onRefraction: undefined as never,
     })
