@@ -1,4 +1,5 @@
 import {
+  type PresentationBasicMaterial,
   type PresentationBufferGeometry,
   type PresentationMaterial,
   type PresentationObject3D,
@@ -6,9 +7,8 @@ import {
   makePresentationColor,
   makePresentationItemSize,
 } from './render-presentation-surface.js'
+import { type Tracer, type TracerId } from '../domain/hit-feedback.js'
 import type { RenderPresentationTexture } from './render-presentation-assets.js'
-import type { PresentationBasicMaterial } from './render-presentation-surface.js'
-import type { Tracer, TracerId } from '../domain/hit-feedback.js'
 
 export type TracerRenderer = Readonly<{
   sceneObject: PresentationObject3D

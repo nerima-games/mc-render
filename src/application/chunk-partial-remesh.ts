@@ -29,24 +29,32 @@ export type RemeshInput = Readonly<{
 }>
 
 type Cell = readonly [number, number, number]
+type Axis = 0 | 1 | 2
 type CubeQuad = MeshLayers['opaque'][number]
+
+const NONE = 0
+const ONE = 1
+const X_AXIS = 0
+const Y_AXIS = 1
+const Z_AXIS = 2
+const AXES: ReadonlyArray<Axis> = [X_AXIS, Y_AXIS, Z_AXIS]
+/** The column of a negative-side neighbour, in this chunk's coordinates. */
+const BEFORE_FIRST_COLUMN = -1
+const LAST_COLUMN = CHUNK_SIZE - ONE
 
 /** The neighbour column each side shares with this chunk. */
 const BORDER: Readonly<Record<NeighbourSide, Readonly<{ axis: 'x' | 'z'; own: number; theirs: number }>>> = {
-  xNeg: { axis: 'x', own: -1, theirs: CHUNK_SIZE - 1 },
-  xPos: { axis: 'x', own: CHUNK_SIZE, theirs: 0 },
-  zNeg: { axis: 'z', own: -1, theirs: CHUNK_SIZE - 1 },
-  zPos: { axis: 'z', own: CHUNK_SIZE, theirs: 0 },
+  xNeg: { axis: 'x', own: BEFORE_FIRST_COLUMN, theirs: LAST_COLUMN },
+  xPos: { axis: 'x', own: CHUNK_SIZE, theirs: NONE },
+  zNeg: { axis: 'z', own: BEFORE_FIRST_COLUMN, theirs: LAST_COLUMN },
+  zPos: { axis: 'z', own: CHUNK_SIZE, theirs: NONE },
 }
 
 const SIDES: ReadonlyArray<NeighbourSide> = ['xNeg', 'xPos', 'zNeg', 'zPos']
 /** How far a change can affect geometry: diagonal AO and fluid corners reach one cell. */
 const INFLUENCE_RADIUS = 1
-const ONE = 1
-const NONE = 0
 
-const cellIndex = (height: number, lx: number, y: number, lz: number): number =>
-  y + height * (lz + CHUNK_SIZE * lx)
+const cellIndex = (height: number, [lx, y, lz]: Cell): number => y + height * (lz + CHUNK_SIZE * lx)
 
 /** The one column of a neighbour that this chunk's geometry reads, `CHUNK_SIZE * height` cells. */
 type Border = Readonly<{
@@ -64,11 +72,11 @@ type Retained = Readonly<{
 /** Where each border column starts in the neighbour's full storage. */
 const columnStarts = (height: number, side: NeighbourSide): ReadonlyArray<number> => {
   const { axis, theirs } = BORDER[side]
-  return Array.from({ length: CHUNK_SIZE }, (_, along) => {
+  return Array.from(Array.from({ length: CHUNK_SIZE }).keys(), (along) => {
     if (axis === 'x') {
-      return cellIndex(height, theirs, NONE, along)
+      return cellIndex(height, [theirs, NONE, along])
     }
-    return cellIndex(height, along, NONE, theirs)
+    return cellIndex(height, [along, NONE, theirs])
   })
 }
 
@@ -124,7 +132,7 @@ const expandRetained = ({ borders, chunk }: Retained): RemeshInput => {
 type Bounds = { readonly min: [number, number, number]; readonly max: [number, number, number] }
 
 const include = (bounds: Bounds, cell: Cell): void => {
-  for (const axis of [0, 1, 2] as const) {
+  for (const axis of AXES) {
     bounds.min[axis] = Math.min(bounds.min[axis], cell[axis])
     bounds.max[axis] = Math.max(bounds.max[axis], cell[axis])
   }
@@ -142,10 +150,12 @@ const scanColumn = (
     readonly target: readonly [number, number]
   },
 ): void => {
-  const start = cellIndex(after.height, source[0], NONE, source[1])
+  const [lx, lz] = source
+  const start = cellIndex(after.height, [lx, NONE, lz])
+  const [targetX, targetZ] = target
   for (let y = NONE; y < after.height; y += ONE) {
     if (differs(before, after, start + y)) {
-      include(bounds, [target[0], y, target[1]])
+      include(bounds, [targetX, y, targetZ])
     }
   }
 }
@@ -158,17 +168,27 @@ const scanOwn = (before: ChunkView, after: ChunkView, bounds: Bounds): void => {
   }
 }
 
-const scanSide = (before: Border, after: ChunkView, side: NeighbourSide, bounds: Bounds): void => {
+const borderDiffers = (
+  before: Border,
+  after: ChunkView,
+  { kept, next }: { readonly kept: number; readonly next: number },
+): boolean => before.blocks[kept] !== after.blocks[next] || before.states?.[kept] !== after.blockStates?.[next]
+
+const scanSide = (
+  before: Border,
+  after: ChunkView,
+  { bounds, side }: { readonly bounds: Bounds; readonly side: NeighbourSide },
+): void => {
   const { axis, own } = BORDER[side]
   columnStarts(after.height, side).forEach((start, along) => {
-    let target: readonly [number, number] = [along, own]
+    let column: readonly [number, number] = [along, own]
     if (axis === 'x') {
-      target = [own, along]
+      column = [own, along]
     }
+    const [lx, lz] = column
     for (let y = NONE; y < after.height; y += ONE) {
-      const kept = along * after.height + y
-      if (before.blocks[kept] !== after.blocks[start + y] || before.states?.[kept] !== after.blockStates?.[start + y]) {
-        include(bounds, [target[0], y, target[1]])
+      if (borderDiffers(before, after, { kept: along * after.height + y, next: start + y })) {
+        include(bounds, [lx, y, lz])
       }
     }
   })
@@ -178,10 +198,9 @@ const sameShape = (before: Retained, after: RemeshInput): boolean =>
   before.chunk.height === after.chunk.height &&
   SIDES.every((side) => (before.borders[side] === undefined) === (after.neighbours[side] === undefined))
 
-const EMPTY_REGION: MeshRegion = { max: [0, 0, 0], min: [0, 0, 0] }
+const EMPTY_REGION: MeshRegion = { max: [NONE, NONE, NONE], min: [NONE, NONE, NONE] }
 
-/** The box of cells whose geometry may differ, clipped to this chunk. */
-const dirtyRegionBetween = (before: Retained, after: RemeshInput): MeshRegion => {
+const changedBounds = (before: Retained, after: RemeshInput): Bounds => {
   const bounds: Bounds = {
     max: [Number.NEGATIVE_INFINITY, Number.NEGATIVE_INFINITY, Number.NEGATIVE_INFINITY],
     min: [Number.POSITIVE_INFINITY, Number.POSITIVE_INFINITY, Number.POSITIVE_INFINITY],
@@ -191,17 +210,23 @@ const dirtyRegionBetween = (before: Retained, after: RemeshInput): MeshRegion =>
     const previous = before.borders[side]
     const next = after.neighbours[side]
     if (previous && next) {
-      scanSide(previous, next, side, bounds)
+      scanSide(previous, next, { bounds, side })
     }
   }
-  if (bounds.min[0] > bounds.max[0]) {
+  return bounds
+}
+
+/** The box of cells whose geometry may differ, clipped to this chunk. */
+const dirtyRegionBetween = (before: Retained, after: RemeshInput): MeshRegion => {
+  const { max, min } = changedBounds(before, after)
+  if (min[X_AXIS] > max[X_AXIS]) {
     return EMPTY_REGION
   }
   const limit: Cell = [CHUNK_SIZE, after.chunk.height, CHUNK_SIZE]
-  const clip = (value: number, axis: 0 | 1 | 2): number => Math.min(limit[axis], Math.max(NONE, value))
-  const low = (axis: 0 | 1 | 2): number => clip(bounds.min[axis] - INFLUENCE_RADIUS, axis)
-  const high = (axis: 0 | 1 | 2): number => clip(bounds.max[axis] + INFLUENCE_RADIUS + ONE, axis)
-  return { max: [high(0), high(1), high(2)], min: [low(0), low(1), low(2)] }
+  const clip = (value: number, axis: Axis): number => Math.min(limit[axis], Math.max(NONE, value))
+  const low = (axis: Axis): number => clip(min[axis] - INFLUENCE_RADIUS, axis)
+  const high = (axis: Axis): number => clip(max[axis] + INFLUENCE_RADIUS + ONE, axis)
+  return { max: [high(X_AXIS), high(Y_AXIS), high(Z_AXIS)], min: [low(X_AXIS), low(Y_AXIS), low(Z_AXIS)] }
 }
 
 type Span = readonly [number, number]
@@ -235,32 +260,48 @@ const quadFromSpans = (quad: CubeQuad, [[x0, x1], [y0, y1], [z0, z1]]: QuadSpans
   }
 }
 
-const withSpan = (spans: QuadSpans, axis: 0 | 1 | 2, span: Span): QuadSpans => {
-  const next: [Span, Span, Span] = [spans[0], spans[1], spans[2]]
+const withSpan = (spans: QuadSpans, axis: Axis, span: Span): QuadSpans => {
+  const next: [Span, Span, Span] = [...spans]
   next[axis] = span
   return next
 }
 
+const overlaps = (spans: QuadSpans, region: MeshRegion): boolean =>
+  AXES.every((axis) => {
+    const [start, end] = spans[axis]
+    return start < region.max[axis] && end > region.min[axis]
+  })
+
+/** Cut `spans` along one axis into the slabs outside `region` and the part still inside it. */
+const cutAxis = (
+  spans: QuadSpans,
+  axis: Axis,
+  region: MeshRegion,
+): Readonly<{ outside: ReadonlyArray<QuadSpans>; inside: QuadSpans }> => {
+  const [start, end] = spans[axis]
+  const low = Math.max(start, region.min[axis])
+  const high = Math.min(end, region.max[axis])
+  const outside: Array<QuadSpans> = []
+  if (start < low) {
+    outside.push(withSpan(spans, axis, [start, low]))
+  }
+  if (high < end) {
+    outside.push(withSpan(spans, axis, [high, end]))
+  }
+  return { inside: withSpan(spans, axis, [low, high]), outside }
+}
+
 /** The parts of `quad` outside `region`, as at most one slab below and above it per axis. */
 const clipOutside = (quad: CubeQuad, region: MeshRegion): ReadonlyArray<CubeQuad> => {
-  const spans = quadSpans(quad)
-  const overlaps = ([start, end]: Span, axis: 0 | 1 | 2): boolean => start < region.max[axis] && end > region.min[axis]
-  if (!(overlaps(spans[0], 0) && overlaps(spans[1], 1) && overlaps(spans[2], 2))) {
+  let remaining = quadSpans(quad)
+  if (!overlaps(remaining, region)) {
     return [quad]
   }
   const pieces: Array<CubeQuad> = []
-  let remaining = spans
-  for (const axis of [0, 1, 2] as const) {
-    const [start, end] = remaining[axis]
-    const low = Math.max(start, region.min[axis])
-    const high = Math.min(end, region.max[axis])
-    if (start < low) {
-      pieces.push(quadFromSpans(quad, withSpan(remaining, axis, [start, low])))
-    }
-    if (high < end) {
-      pieces.push(quadFromSpans(quad, withSpan(remaining, axis, [high, end])))
-    }
-    remaining = withSpan(remaining, axis, [low, high])
+  for (const axis of AXES) {
+    const { inside, outside } = cutAxis(remaining, axis, region)
+    pieces.push(...outside.map((spans) => quadFromSpans(quad, spans)))
+    remaining = inside
   }
   return pieces
 }

@@ -8,16 +8,21 @@ import { Brand } from 'effect'
  * `isHitStopped` answers true and keeps ticking the simulation.
  */
 
+const HIT_STOP_SECS = 0.06
+const TRACER_LIFETIME_SECS = 0.12
+const MAX_TRACERS = 32
+const MAX_TRACKED_PROJECTILES = 128
+
 export const HIT_FEEDBACK_POLICY: Readonly<{
   hitStopSecs: DeltaTimeSecs
-  maxTracers: 32
-  maxTrackedProjectiles: 128
+  maxTracers: number
+  maxTrackedProjectiles: number
   tracerLifetimeSecs: DeltaTimeSecs
 }> = {
-  hitStopSecs: DeltaTimeSecs(0.06),
-  maxTracers: 32,
-  maxTrackedProjectiles: 128,
-  tracerLifetimeSecs: DeltaTimeSecs(0.12),
+  hitStopSecs: DeltaTimeSecs(HIT_STOP_SECS),
+  maxTracers: MAX_TRACERS,
+  maxTrackedProjectiles: MAX_TRACKED_PROJECTILES,
+  tracerLifetimeSecs: DeltaTimeSecs(TRACER_LIFETIME_SECS),
 }
 
 type LaunchedEvent = Extract<DomainEvent, { readonly _tag: 'ProjectileLaunched' }>
@@ -71,11 +76,32 @@ const rememberLaunch = (state: HitFeedbackState, event: LaunchedEvent): HitFeedb
   return { ...state, launches }
 }
 
-const traceImpact = (state: HitFeedbackState, event: ImpactedEvent): HitFeedbackState => {
-  let next = state
-  if (event.hit._tag === 'Entity') {
-    next = startHitStop(state)
+const appendTracer = (
+  state: HitFeedbackState,
+  { from, to }: { readonly from: WorldPosition; readonly to: WorldPosition },
+): HitFeedbackState => {
+  const tracer: Tracer = {
+    from,
+    id: state.nextTracerId,
+    remainingSecs: HIT_FEEDBACK_POLICY.tracerLifetimeSecs,
+    to,
   }
+  return {
+    ...state,
+    nextTracerId: TracerId(state.nextTracerId + ONE),
+    tracers: [...state.tracers, tracer].slice(-HIT_FEEDBACK_POLICY.maxTracers),
+  }
+}
+
+const afterHit = (state: HitFeedbackState, event: ImpactedEvent): HitFeedbackState => {
+  if (event.hit._tag === 'Entity') {
+    return startHitStop(state)
+  }
+  return state
+}
+
+const traceImpact = (state: HitFeedbackState, event: ImpactedEvent): HitFeedbackState => {
+  const next = afterHit(state, event)
   const from = state.launches.get(event.projectile)
   if (from === undefined) {
     return next
@@ -85,18 +111,7 @@ const traceImpact = (state: HitFeedbackState, event: ImpactedEvent): HitFeedback
   if (from.dimension !== event.position.dimension) {
     return { ...next, launches }
   }
-  const tracer: Tracer = {
-    from,
-    id: state.nextTracerId,
-    remainingSecs: HIT_FEEDBACK_POLICY.tracerLifetimeSecs,
-    to: event.position,
-  }
-  return {
-    ...next,
-    launches,
-    nextTracerId: TracerId(state.nextTracerId + ONE),
-    tracers: [...state.tracers, tracer].slice(-HIT_FEEDBACK_POLICY.maxTracers),
-  }
+  return appendTracer({ ...next, launches }, { from, to: event.position })
 }
 
 const applyDamage = (state: HitFeedbackState, event: DamagedEvent): HitFeedbackState => {

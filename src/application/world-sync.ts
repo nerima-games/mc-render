@@ -48,10 +48,10 @@ import {
   buildFluidGeometry,
   combineChunkGeometry,
 } from '../domain/chunk-geometry.js'
-import { type ChunkMeshInfo, type ChunkMeshStatistics, chunkMeshStatistics } from '../domain/chunk-mesh-statistics.js'
 import type { BlockTextureLookupError, QuadTileLookup } from '../domain/block-texture-map.js'
 import { CHUNK_SIZE, meshChunk } from '@nerima-games/mc-meshing'
 import { type ChunkGeometryUpdate, type ChunkKey, type WorldRenderer } from './world-renderer.js'
+import { type ChunkMeshInfo, type ChunkMeshStatistics, chunkMeshStatistics } from '../domain/chunk-mesh-statistics.js'
 import { Effect, Ref, Result, Schema, Semaphore } from 'effect'
 import { type LightQueueUnderflowError, chunkKeyOf as worldgenChunkKeyOf } from '@nerima-games/mc-worldgen'
 import type { ChunkMeshingWorkerFailure } from './chunk-meshing-worker.js'
@@ -899,7 +899,7 @@ export const attachWorldRenderer = (
       Effect.flatMap(Ref.getAndSet(isAttached, false), unsubscribeIfWasAttached),
     )
 
-    return { attached: Ref.get(isAttached), detach, drainFaults: faultQueue.drain, chunkStatistics: (chunk) => Effect.sync(() => tracker.statistics.get(chunkKeyOf(chunk))), observeChunk: (chunk) => observeChunkUpload(renderer, tracker, chunk), update }
+    return { attached: Ref.get(isAttached), chunkStatistics: (chunk) => Effect.sync(() => tracker.statistics.get(chunkKeyOf(chunk))), detach, drainFaults: faultQueue.drain, observeChunk: (chunk) => observeChunkUpload(renderer, tracker, chunk), update }
   })
 
 /**

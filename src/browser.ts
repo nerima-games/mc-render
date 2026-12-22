@@ -35,7 +35,6 @@ import {
   shouldCaptureBrowserRefraction,
   structuralSimilarity,
 } from './domain/browser-render-policy.js'
-import { refractionRunsOnFrame, shouldRunRefractionRatioGate } from './domain/water-refraction.js'
 import {
   type ColorCorrectionUniforms,
   type ColorFilterInput,
@@ -123,6 +122,8 @@ import {
   makeProductionWorldRenderer,
 } from './application/world-renderer-production.js'
 import { ATLAS_PIXELS, type RgbaAtlas } from './domain/texture-atlas.js'
+import { type BrowserWaterVisibility, measureWaterVisibility } from './browser-water-visibility.js'
+import { refractionRunsOnFrame, shouldRunRefractionRatioGate } from './domain/water-refraction.js'
 import { BokehPass } from 'three/addons/postprocessing/BokehPass.js'
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js'
 import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js'
@@ -136,7 +137,6 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import type { Viewport } from './domain/render-environment.js'
 import { createAdaptiveQualityState } from './domain/adaptive-quality.js'
 import { createSsimAdaptiveQualityState } from './domain/ssim-adaptive-quality.js'
-import { type BrowserWaterVisibility, measureWaterVisibility } from './browser-water-visibility.js'
 
 export const DEFAULT_BLOCK_TEXTURE_ATLAS_URL: string = new URL('./assets/block-textures/atlas.png', import.meta.url).href
 export const DEFAULT_ITEM_ICON_ATLAS_URL: URL = new URL(ITEM_ICON_ATLAS_URL)
@@ -1457,6 +1457,9 @@ type ProductionPostProcessingSession = Readonly<{
 const WATER_SURFACE_ATTRIBUTE = 'waterSurface'
 const WATER_SURFACE_VALUE = 1
 const UNKNOWN_PIXEL_RATIO = 0
+const NO_FRAMES = 0
+/** A preset with this many frames between pre-passes never refracts. */
+const REFRACTION_DISABLED = 0
 
 const isWaterSurfaceMesh = (object: unknown): object is WaterSurfaceMesh => {
   if (!(object instanceof THREE.Mesh) || !(object.material instanceof THREE.ShaderMaterial)) {
@@ -1487,24 +1490,24 @@ const disposeProductionComposer = (state: ProductionPostProcessingState): void =
   state.refractionTarget = undefined
 }
 
-const prepareProductionComposer = ({ options, state, surface }: ProductionPostProcessingSession): {
-  readonly composer: EffectComposer
-  readonly quality: GraphicsQuality
-} => {
-  const quality = options.getQuality()
+const applyProductionPixelRatio = (
+  { state, surface }: ProductionPostProcessingSession,
+  quality: GraphicsQuality,
+): void => {
   // The preset's `pixelRatioCap` bounds the window's ratio.
   const pixelRatio = browserResultValue(resolveBrowserPixelRatio(quality.pixelRatioCap, globalThis.devicePixelRatio))
-  const ratioChanged = pixelRatio !== state.pixelRatio
-  if (ratioChanged) {
-    state.pixelRatio = pixelRatio
-    surface.renderer.setPixelRatio(pixelRatio)
+  if (pixelRatio === state.pixelRatio) {
+    return
   }
-  if (state.composer && state.quality === quality) {
-    if (ratioChanged) {
-      state.composer.setPixelRatio(pixelRatio)
-    }
-    return { composer: state.composer, quality }
-  }
+  state.pixelRatio = pixelRatio
+  surface.renderer.setPixelRatio(pixelRatio)
+  state.composer?.setPixelRatio(pixelRatio)
+}
+
+const replaceProductionComposer = (
+  { options, state, surface }: ProductionPostProcessingSession,
+  quality: GraphicsQuality,
+): EffectComposer => {
   disposeProductionComposer(state)
   const composer = createComposer({
     getPixelRatio: () => state.pixelRatio,
@@ -1515,7 +1518,20 @@ const prepareProductionComposer = ({ options, state, surface }: ProductionPostPr
   state.composer = composer
   state.quality = quality
   state.chainKey = ''
-  return { composer, quality }
+  return composer
+}
+
+const prepareProductionComposer = (session: ProductionPostProcessingSession): {
+  readonly composer: EffectComposer
+  readonly quality: GraphicsQuality
+} => {
+  const { options, state } = session
+  const quality = options.getQuality()
+  applyProductionPixelRatio(session, quality)
+  if (state.composer && state.quality === quality) {
+    return { composer: state.composer, quality }
+  }
+  return { composer: replaceProductionComposer(session, quality), quality }
 }
 
 const installProductionChain = (
@@ -1578,31 +1594,39 @@ const setProductionResolution = (
   }
 }
 
+/** Track this frame's water meshes and report how much of the screen they cover. */
+const observeProductionWater = ({ state, surface }: ProductionPostProcessingSession): BrowserWaterVisibility => {
+  state.frameNumber += FRAME_NUMBER_INCREMENT
+  collectWaterMeshes(surface.scene, state.waterMeshes)
+  setProductionResolution(surface.renderer, state.waterMeshes)
+  return browserResultValue(measureWaterVisibility(state.waterMeshes, surface.camera))
+}
+
+const isRefractionWanted = (
+  quality: GraphicsQuality,
+  { screenRatio, visibleMeshCount }: BrowserWaterVisibility,
+): boolean => quality.refractionThrottleFrames > REFRACTION_DISABLED && browserResultValue(
+  shouldRunRefractionRatioGate(visibleMeshCount, screenRatio, quality.refractionMinScreenRatio),
+)
+
 const captureProductionRefraction = (
   session: ProductionPostProcessingSession,
   quality: GraphicsQuality,
 ): ProductionRefractionReport => {
   const { state, surface } = session
-  state.frameNumber += FRAME_NUMBER_INCREMENT
-  collectWaterMeshes(surface.scene, state.waterMeshes)
-  setProductionResolution(surface.renderer, state.waterMeshes)
-  const water = browserResultValue(measureWaterVisibility(state.waterMeshes, surface.camera))
-  const { screenRatio, visibleMeshCount } = water
-  const report = { captured: false, water }
-  const enabled = quality.refractionThrottleFrames > 0 && browserResultValue(
-    shouldRunRefractionRatioGate(visibleMeshCount, screenRatio, quality.refractionMinScreenRatio),
-  )
-  if (!enabled) {
+  const water = observeProductionWater(session)
+  const skipped = { captured: false, water }
+  if (!isRefractionWanted(quality, water)) {
     setProductionRefraction(state.waterMeshes, null)
-    return report
+    return skipped
   }
   if (!browserResultValue(refractionRunsOnFrame(quality.refractionThrottleFrames, state.frameNumber))) {
-    return report
+    return skipped
   }
   const target = ensureProductionRefractionTarget(session, quality)
   renderRefractionScene(surface, target, state.waterMeshes)
   setProductionRefraction(state.waterMeshes, target.texture)
-  return { ...report, captured: true }
+  return { captured: true, water }
 }
 
 const createProductionPostProcessingSession = (
@@ -1644,7 +1668,7 @@ export const createProductionPostProcessingFactory = (
     chainKey: '',
     colorCorrectionPass: undefined,
     composer: undefined,
-    frameNumber: 0,
+    frameNumber: NO_FRAMES,
     pixelRatio: UNKNOWN_PIXEL_RATIO,
     quality: undefined,
     refractionTarget: undefined,
