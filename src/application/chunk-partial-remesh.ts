@@ -29,7 +29,6 @@ export type RemeshInput = Readonly<{
 }>
 
 type Cell = readonly [number, number, number]
-type Axis = 0 | 1 | 2
 type CubeQuad = MeshLayers['opaque'][number]
 
 const NONE = 0
@@ -37,6 +36,7 @@ const ONE = 1
 const X_AXIS = 0
 const Y_AXIS = 1
 const Z_AXIS = 2
+type Axis = typeof X_AXIS | typeof Y_AXIS | typeof Z_AXIS
 const AXES: ReadonlyArray<Axis> = [X_AXIS, Y_AXIS, Z_AXIS]
 /** The column of a negative-side neighbour, in this chunk's coordinates. */
 const BEFORE_FIRST_COLUMN = -1

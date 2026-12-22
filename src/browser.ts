@@ -1609,11 +1609,18 @@ const isRefractionWanted = (
   shouldRunRefractionRatioGate(visibleMeshCount, screenRatio, quality.refractionMinScreenRatio),
 )
 
+const drawProductionRefraction = (session: ProductionPostProcessingSession, quality: GraphicsQuality): void => {
+  const { state, surface } = session
+  const target = ensureProductionRefractionTarget(session, quality)
+  renderRefractionScene(surface, target, state.waterMeshes)
+  setProductionRefraction(state.waterMeshes, target.texture)
+}
+
 const captureProductionRefraction = (
   session: ProductionPostProcessingSession,
   quality: GraphicsQuality,
 ): ProductionRefractionReport => {
-  const { state, surface } = session
+  const { state } = session
   const water = observeProductionWater(session)
   const skipped = { captured: false, water }
   if (!isRefractionWanted(quality, water)) {
@@ -1623,9 +1630,7 @@ const captureProductionRefraction = (
   if (!browserResultValue(refractionRunsOnFrame(quality.refractionThrottleFrames, state.frameNumber))) {
     return skipped
   }
-  const target = ensureProductionRefractionTarget(session, quality)
-  renderRefractionScene(surface, target, state.waterMeshes)
-  setProductionRefraction(state.waterMeshes, target.texture)
+  drawProductionRefraction(session, quality)
   return { captured: true, water }
 }
 

@@ -78,7 +78,7 @@ describe('hit feedback', () => {
 
   it('bounds remembered projectiles and live tracers, dropping the oldest', () => {
     const ids = Array.from({ length: HIT_FEEDBACK_POLICY.maxTrackedProjectiles + 1 }, (_, index) => `a-${index}`)
-    const launches = apply(...ids.map((id) => launched(id))).launches
+    const { launches } = apply(...ids.map((id) => launched(id)))
     expect(launches.size).toBe(HIT_FEEDBACK_POLICY.maxTrackedProjectiles)
     expect([...launches.keys()]).not.toContain('a-0')
 
