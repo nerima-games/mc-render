@@ -4,6 +4,8 @@ import {
   type ChunkShaderSource,
   chunkFragmentDeclarations,
   chunkFragmentShadeFunction,
+  chunkVertexFrameSelection,
+  chunkVertexTileAssignment,
   glslFloat,
 } from './chunk-shader.js'
 import {
@@ -30,7 +32,6 @@ attribute float ${WATER_SURFACE_ATTRIBUTE};
 varying vec2 vUv;
 varying vec3 vColor;
 varying float vTileIndex;
-varying float vAnimationKind;
 varying float vFaceBrightness;
 varying float vFogDepth;
 varying float vWaterSurface;
@@ -39,12 +40,11 @@ varying vec4 vClipPosition;
 varying vec3 vNormal;
 varying vec2 vFluidDirection;
 varying float vFluidFalling;
-
+${chunkVertexFrameSelection()}
 void main() {
   vUv = uv;
   vColor = color;
-  vTileIndex = ${CHUNK_SHADER_ATTRIBUTES.tileIndex};
-  vAnimationKind = ${CHUNK_SHADER_ATTRIBUTES.animationKind};
+  ${chunkVertexTileAssignment()}
   vWaterSurface = ${WATER_SURFACE_ATTRIBUTE};
   vFluidDirection = ${FLUID_DIRECTION_ATTRIBUTE};
   vFluidFalling = ${FLUID_FALLING_ATTRIBUTE};
