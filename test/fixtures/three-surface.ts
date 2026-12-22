@@ -30,6 +30,7 @@
  * dedicated surface test.
  */
 import * as THREE from 'three'
+import { createHeldToolRenderer, type HeldToolRenderer } from '../../src/index'
 import {
   makeChunkShaderMaterial,
   makeProductionWorldRenderer as makeLegacyProductionWorldRenderer,
@@ -70,6 +71,9 @@ export const namespaceIsASurface: ThreeSurface<
 > = THREE
 
 declare const browserCanvas: HTMLCanvasElement
+
+const heldToolSurface = { ...THREE, BufferGeometry: class extends THREE.BufferGeometry<THREE.NormalBufferAttributes> {} }
+export const heldToolRenderer: HeldToolRenderer = createHeldToolRenderer(heldToolSurface)
 
 /** The contravariant edge: our parameters object must satisfy three's. */
 export const renderer: ThreeWebGLRenderer = new THREE.WebGLRenderer({

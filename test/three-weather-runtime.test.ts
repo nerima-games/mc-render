@@ -150,6 +150,7 @@ class FakeScene implements ThreeScene {
 }
 
 class FakePerspectiveCamera implements ThreePerspectiveCamera {
+  visible = true
   readonly position = { set: (_x: number, _y: number, _z: number): unknown => undefined }
   readonly rotation = { set: (_x: number, _y: number, _z: number, _order: 'YXZ'): unknown => undefined }
   aspect: number

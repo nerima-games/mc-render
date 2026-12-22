@@ -431,7 +431,7 @@ describe('syncWorld', () => {
       expect(report).toStrictEqual({ meshed: 1, deferred: 0, removed: 0 })
       expect(yield* renderer.chunkKeys).toStrictEqual(['0,0'])
       expect(three.meshes()).toHaveLength(0)
-      expect(three.scene().members()).toHaveLength(0)
+      expect(three.scene().members()).toStrictEqual([three.camera()])
 
       yield* renderer.dispose
     }),
@@ -600,7 +600,7 @@ describe('syncWorld', () => {
       yield* syncWorld(renderer, source, () => Effect.succeed([quad()]))
 
       expect(yield* renderer.chunkKeys).toStrictEqual(['0,0'])
-      expect(three.scene().members()).toHaveLength(1)
+      expect(three.scene().members()).toStrictEqual([three.camera(), three.meshes()[1]])
       expect(three.geometries()[0]?.disposed()).toBe(true)
     }),
   )

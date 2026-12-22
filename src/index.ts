@@ -222,6 +222,7 @@ export * from './application/gamepad-input-adapter.js'
 // Created a WebGL context, so the composed page drew nothing and the smoke test
 // That says so was `fixme`.
 export * from './application/three-surface.js'
+export { createHeldToolRenderer, type HeldToolRenderer } from './application/held-tool-renderer.js'
 export * from './application/world-renderer.js'
 export * from './application/particle-system.js'
 export * from './application/weather-renderer.js'

@@ -89,6 +89,9 @@ import { THREE_DOUBLE_SIDE, type ThreeObject3D, type ThreeScene } from '../src/a
 import { angleRadians, blockId, chunkCoord, position } from './support/kernel-brands'
 import { makeAnimationClockInput } from './support/animation-clock'
 
+const sceneObjects = (three: ReturnType<typeof makeFakeThree>) =>
+  three.scene().members().filter((object) => !three.cameras().some((camera) => camera === object))
+
 const requiredTestValue = <Value>(value: Value | undefined): Value => {
   if (typeof value === 'undefined') {
     throw new Error('expected a weather resource to exist')
@@ -303,6 +306,16 @@ it.effect('rejects an invalid scaled field of view', () =>
   }))
 
 describe('acquiring the renderer', () => {
+  it.effect('mounts the camera and removes it on disposal', () =>
+    Effect.gen(function* () {
+      const three = makeFakeThree()
+      const renderer = yield* makeWorldRenderer(three, FAKE_CANVAS, VIEWPORT)
+      expect(three.scene().members()).toContain(three.camera())
+      yield* renderer.dispose
+      expect(three.scene().members()).not.toContain(three.camera())
+    }),
+  )
+
   it.effect('constructs exactly one renderer, scene, camera and material', () =>
     Effect.gen(function* () {
       // "Exactly one" and not "at least one": plan.md §3.8 records app-scope
@@ -516,7 +529,7 @@ describe('acquiring the renderer', () => {
       ])
 
       expect(three.meshes()).toHaveLength(3)
-      expect(three.scene().members()).toHaveLength(3)
+      expect(sceneObjects(three)).toHaveLength(3)
       expect(three.meshes().map(({ material }) => material)).toStrictEqual([
         materials.transparent,
         materials.opaque,
@@ -741,10 +754,10 @@ describe('chunk geometry in the scene', () => {
           const oldGeometry = requiredTestValue(three.geometries()[0])
           Effect.runSync(setChunkWithRuntimeKey(renderer, key, replacement))
           expect(oldGeometry.disposed()).toBe(true)
-          expect(three.scene().members()).toHaveLength(1)
+          expect(sceneObjects(three)).toHaveLength(1)
           expect(three.geometries()[1]?.attributes.get('color')?.array).toStrictEqual(replacement.colors)
           Effect.runSync(Function.prototype.apply.call(renderer.removeChunk, renderer, [key]))
-          expect(three.scene().members()).toHaveLength(0)
+          expect(sceneObjects(three)).toHaveLength(0)
           expect(three.geometries().every((geometry) => geometry.disposed())).toBe(true)
           Effect.runSync(setChunkWithRuntimeKey(renderer, key, first))
           Effect.runSync(renderer.dispose)
@@ -769,7 +782,7 @@ describe('chunk geometry in the scene', () => {
         { key: chunkKeyOf(chunkCoord(0, 0)), buffers },
         { key: chunkKeyOf(chunkCoord(1, 0)), buffers: oversized },
       ]))
-      expect(three.scene().members()).toHaveLength(2)
+      expect(sceneObjects(three)).toHaveLength(2)
       expect(three.geometries().map((geometry) => geometry.index()?.array.length)).toStrictEqual([6, 6])
       Effect.runSync(renderer.dispose)
     }),
@@ -787,7 +800,7 @@ describe('chunk geometry in the scene', () => {
       ])
 
       expect(yield* renderer.chunkKeys).toStrictEqual(['0,0', '1,0'])
-      expect(three.scene().members()).toHaveLength(1)
+      expect(sceneObjects(three)).toHaveLength(1)
       expect(three.geometries()).toHaveLength(1)
       expect(three.geometries()[0]?.disposed()).toBe(false)
       expect(three.geometries()[0]?.attributes.get('color')?.array).toStrictEqual(
@@ -807,14 +820,14 @@ describe('chunk geometry in the scene', () => {
       const b = chunkKeyOf(chunkCoord(-2, 0))
       const c = chunkKeyOf(chunkCoord(2, 0))
       yield* renderer.setChunks([{ key: a, buffers: first }, { key: b, buffers: neighbour }, { key: c, buffers: outside }])
-      expect(three.scene().members()).toHaveLength(2)
+      expect(sceneObjects(three)).toHaveLength(2)
       const region = requiredTestValue(three.meshes().find((mesh) => mesh.geometry.index()?.array.length === 12))
       const other = requiredTestValue(three.meshes().find((mesh) => mesh.geometry.index()?.array.length === 6))
       const replacement = buildChunkGeometry([quad({ lx: -15 })])
       yield* renderer.setChunk(a, replacement)
       expect(region.geometry.disposed()).toBe(true)
       expect(other.geometry.disposed()).toBe(false)
-      const live = three.meshes().filter((mesh) => three.scene().members().includes(mesh))
+      const live = three.meshes().filter((mesh) => sceneObjects(three).includes(mesh))
       expect(live).toHaveLength(2)
       const merged = requiredTestValue(live.find((mesh) => mesh !== other))
       expect(Array.from(merged.geometry.attributes.get('position')?.array ?? [])).toStrictEqual([
@@ -842,7 +855,7 @@ describe('chunk geometry in the scene', () => {
           for (const ao of levels) {
             const buffers = buildChunkGeometry([quad({ ao })])
             Effect.runSync(renderer.setChunk(key, buffers))
-            const live = three.meshes().filter((mesh) => three.scene().members().includes(mesh))
+            const live = three.meshes().filter((mesh) => sceneObjects(three).includes(mesh))
             expect(live).toHaveLength(1)
             expect(live[0]?.geometry.attributes.get('color')?.array).toStrictEqual(buffers.colors)
             expect(three.geometries().slice(0, -1).every((geometry) => geometry.disposed())).toBe(true)
@@ -876,7 +889,7 @@ describe('chunk geometry in the scene', () => {
       expect(firstDispose).toHaveBeenCalledTimes(1)
       expect(secondDispose).toHaveBeenCalledTimes(1)
       expect(thirdDispose).toHaveBeenCalledTimes(1)
-      expect(three.scene().members()).toStrictEqual([])
+      expect(sceneObjects(three)).toStrictEqual([])
     }),
   )
 
@@ -957,7 +970,7 @@ describe('chunk geometry in the scene', () => {
 
       expect(three.geometries()).toHaveLength(0)
       expect(three.meshes()).toHaveLength(0)
-      expect(three.scene().members()).toHaveLength(0)
+      expect(sceneObjects(three)).toHaveLength(0)
       expect(three.renderer().renderCalls()).toBe(0)
     }),
   )
@@ -977,7 +990,7 @@ describe('chunk geometry in the scene', () => {
       const [first] = three.geometries()
       yield* renderer.setChunk(chunkKeyOf(chunkCoord(0, 0)), buildChunkGeometry([quad({ ao: 2 })]))
 
-      expect(three.scene().members()).toHaveLength(1)
+      expect(sceneObjects(three)).toHaveLength(1)
       expect(yield* renderer.chunkKeys).toStrictEqual(['0,0'])
       // The old geometry is gone from the scene AND released.
       expect(first?.disposed()).toBe(true)
@@ -997,7 +1010,7 @@ describe('chunk geometry in the scene', () => {
       yield* renderer.setChunk(chunkKeyOf(chunkCoord(0, 0)), buildChunkGeometry([quad()]))
       yield* renderer.removeChunk(chunkKeyOf(chunkCoord(0, 0)))
 
-      expect(three.scene().members()).toStrictEqual([])
+      expect(sceneObjects(three)).toStrictEqual([])
       expect(yield* renderer.chunkKeys).toStrictEqual([])
       expect(three.geometries()[0]?.disposed()).toBe(true)
     }),
@@ -1015,7 +1028,7 @@ describe('chunk geometry in the scene', () => {
       yield* renderer.setChunk(chunkKeyOf(chunkCoord(0, 0)), buildChunkGeometry([quad()]))
       yield* renderer.removeChunk(chunkKeyOf(chunkCoord(9, 9)))
 
-      expect(three.scene().members()).toHaveLength(1)
+      expect(sceneObjects(three)).toHaveLength(1)
       expect(yield* renderer.chunkKeys).toStrictEqual(['0,0'])
       expect(three.geometries()[0]?.disposed()).toBe(false)
     }),
@@ -1030,7 +1043,7 @@ describe('chunk geometry in the scene', () => {
       yield* renderer.setChunk(chunkKeyOf(chunkCoord(1, 0)), buildChunkGeometry([quad()]))
       yield* renderer.setChunk(chunkKeyOf(chunkCoord(0, 1)), buildChunkGeometry([quad()]))
 
-      expect(three.scene().members()).toHaveLength(1)
+      expect(sceneObjects(three)).toHaveLength(1)
       expect((yield* renderer.chunkKeys).toSorted()).toStrictEqual(['0,0', '0,1', '1,0'])
     }),
   )
@@ -1083,7 +1096,7 @@ describe('entity meshes in the scene', () => {
         (total, kind) => total + resolvedMobPlan(kind).parts.length,
         0,
       )
-      expect(three.scene().members()).toHaveLength(mobPartCount + 1)
+      expect(sceneObjects(three)).toHaveLength(mobPartCount + 1)
       expect(three.meshes()[0]?.positions()).toStrictEqual([[1, 65.55, 2]])
       expect(three.meshes()[0]?.scales()).toStrictEqual([[0.5, 0.5, 0.5]])
       expect(three.meshes().at(-1)?.positions()).toStrictEqual([[7, 64.15, 8]])
@@ -1176,14 +1189,14 @@ describe('entity meshes in the scene', () => {
       const renderer = yield* makeWorldRenderer(three, FAKE_CANVAS, VIEWPORT)
 
       yield* renderer.syncEntities([{ id: 'same-id', kind: 'player', feetPosition: { x: 1, y: 2, z: 3 } }])
-      expect(three.scene().members()).toHaveLength(13)
+      expect(sceneObjects(three)).toHaveLength(13)
 
       yield* renderer.syncEntities([
         { id: 'same-id', kind: 'future_entity', feetPosition: { x: 1, y: 2, z: 3 } },
         { id: 'empty-kind', kind: '', feetPosition: { x: 4, y: 5, z: 6 } },
       ])
 
-      expect(three.scene().members()).toHaveLength(0)
+      expect(sceneObjects(three)).toHaveLength(0)
       expect(yield* renderer.entityCount).toBe(0)
       expect(yield* renderer.entityModelDiagnostics).toStrictEqual([
         { entityId: 'same-id', issue: { _tag: 'UnsupportedEntityModel', kind: 'future_entity' } },
@@ -1582,7 +1595,7 @@ describe('entity meshes in the scene', () => {
       expect(entityColorBytes(three.meshes()[6])).toStrictEqual([85, 138, 76])
 
       yield* renderer.setEnvironment(Result.getOrThrow(planRenderEnvironment(1, CAMERA_FAR_PLANE, 'overworld')))
-      const liveMeshes = three.meshes().filter((mesh) => three.scene().members().includes(mesh))
+      const liveMeshes = three.meshes().filter((mesh) => sceneObjects(three).includes(mesh))
       const skyHead = liveMeshes.find((mesh) => {
         const meshPosition = mesh.positions().at(-1)
         return meshPosition?.[0] === 1 && meshPosition[1] === 11.55
@@ -1612,7 +1625,7 @@ describe('entity meshes in the scene', () => {
 
       expect(yield* renderer.entityCount).toBe(0)
       expect(yield* renderer.chunkKeys).toStrictEqual(['0,0'])
-      expect(three.scene().members()).toHaveLength(1)
+      expect(sceneObjects(three)).toHaveLength(1)
       expect(three.geometries()[0]?.disposed()).toBe(false)
       expect(entityGeometries.every((geometry) => !geometry.disposed())).toBe(true)
       expect(entityMaterial?.disposed()).toBe(false)
@@ -1631,14 +1644,14 @@ describe('entity meshes in the scene', () => {
       yield* renderer.syncEntities([
         { id: 'same', kind: 'zombie', feetPosition: { x: 0, y: 0, z: 0 } },
       ])
-      const previousMeshes = [...three.scene().members()]
+      const previousMeshes = [...sceneObjects(three)]
       const previousGeometries = [...three.geometries()]
       const [, entityMaterial] = three.materials()
       yield* renderer.syncEntities([
         { id: 'same', kind: 'creeper', feetPosition: { x: 1, y: 0, z: 0 } },
       ])
 
-      const currentMeshes = three.scene().members()
+      const currentMeshes = sceneObjects(three)
       expect(previousMeshes).toHaveLength(resolvedMobPlan('zombie').parts.length)
       expect(currentMeshes).toHaveLength(resolvedMobPlan('creeper').parts.length)
       expect(currentMeshes.every((mesh) => !previousMeshes.includes(mesh))).toBe(true)
@@ -1658,7 +1671,7 @@ describe('entity meshes in the scene', () => {
 
       const fallback = resolvedMobPlan('not-yet-supported')
       expect(fallback.descriptorKind).toBe('unknown')
-      expect(three.scene().members()).toHaveLength(0)
+      expect(sceneObjects(three)).toHaveLength(0)
       expect(yield* renderer.entityCount).toBe(0)
       expect(yield* renderer.entityModelDiagnostics).toStrictEqual([
         { entityId: 'future', issue: { _tag: 'UnsupportedEntityModel', kind: 'not-yet-supported' } },
@@ -1691,7 +1704,7 @@ describe('entity meshes in the scene', () => {
       ])
 
       expect(firstPart).toBeDefined()
-      expect(three.scene().members()).toHaveLength(visual.parts.length)
+      expect(sceneObjects(three)).toHaveLength(visual.parts.length)
       expect(three.meshes()[0]?.positions()[0]?.[0]).toBeCloseTo(
         visual.position.x + (firstPart?.center[2] ?? 0) * -1,
         12,
@@ -1726,7 +1739,7 @@ describe('entity meshes in the scene', () => {
           witherState: { ...baseState, phase: 'charging', chargeRemainingSecs: 1.125 },
         },
       ])
-      const unlitMeshes = [...three.scene().members()]
+      const unlitMeshes = [...sceneObjects(three)]
 
       yield* renderer.syncEntities([
         {
@@ -1736,7 +1749,7 @@ describe('entity meshes in the scene', () => {
           witherState: { ...baseState, phase: 'charging', chargeRemainingSecs: 1 },
         },
       ])
-      const litMeshes = [...three.scene().members()]
+      const litMeshes = [...sceneObjects(three)]
       expect(litMeshes).toHaveLength(unlitMeshes.length)
       expect(litMeshes.every((mesh) => !unlitMeshes.includes(mesh))).toBe(true)
 
@@ -1749,7 +1762,7 @@ describe('entity meshes in the scene', () => {
         },
       ])
       expect(yield* renderer.entityCount).toBe(1)
-      expect(three.scene().members()).toStrictEqual([])
+      expect(sceneObjects(three)).toStrictEqual([])
     }),
   )
 
@@ -1777,7 +1790,7 @@ describe('entity meshes in the scene', () => {
         },
       ])
 
-      expect(three.scene().members()).toHaveLength(visual.parts.length)
+      expect(sceneObjects(three)).toHaveLength(visual.parts.length)
       expect(three.meshes()[0]?.positions()[0]).toStrictEqual([3, 7, 11])
       expect(three.meshes()[0]?.rotations()[0]?.[0]).toBeCloseTo(Math.PI / 4, 12)
       expect(three.meshes()[0]?.rotations()[0]?.[1]).toBeCloseTo(-Math.PI / 2, 12)
@@ -1817,7 +1830,7 @@ describe('entity meshes in the scene', () => {
         },
       ])
 
-      expect(three.scene().members()).toHaveLength(visual.parts.length)
+      expect(sceneObjects(three)).toHaveLength(visual.parts.length)
       expect(three.meshes()[0]?.rotations()[0]?.[1]).toBeCloseTo(visual.yawRadians, 12)
       expect(three.meshes()[0]?.positions()[0]?.[1]).toBeCloseTo(
         visual.position.y + (firstPart?.center[1] ?? 0),
@@ -1855,7 +1868,7 @@ describe('entity meshes in the scene', () => {
         },
       ])
 
-      expect(three.scene().members()).toHaveLength(visual.parts.length)
+      expect(sceneObjects(three)).toHaveLength(visual.parts.length)
       expect(three.meshes()[0]?.positions()[0]).toStrictEqual([feetPosition.x, feetPosition.y, feetPosition.z])
       expect(three.meshes()[0]?.rotations()[0]?.[1]).toBeCloseTo(visual.yawRadians, 12)
     }),
@@ -1913,7 +1926,7 @@ describe('entity meshes in the scene', () => {
       const renderer = yield* makeWorldRenderer(three, FAKE_CANVAS, VIEWPORT, { itemIconAtlasTexture: {} })
       const feetPosition = { x: 0, y: 2, z: 0 }
       const activeMeshes = () => {
-        const sceneMembers = three.scene().members()
+        const sceneMembers = sceneObjects(three)
         return three.meshes().filter((mesh) => sceneMembers.includes(mesh))
       }
       const syncDroppedItem = (itemId?: 'bookshelf' | 'diamond'): Effect.Effect<void, Schema.SchemaError> => {
@@ -2071,7 +2084,7 @@ describe('drawing', () => {
         false,
         false,
       ])
-      expect(three.meshes().filter((mesh) => three.scene().members().includes(mesh)).map(({ visible }) => visible))
+      expect(three.meshes().filter((mesh) => sceneObjects(three).includes(mesh)).map(({ visible }) => visible))
         .toStrictEqual([true, false])
       expect(three.renderer().renderCalls()).toBe(1)
     }),
@@ -2089,7 +2102,7 @@ describe('drawing', () => {
         { key: chunkKeyOf(chunkCoord(2, 0)), buffers: near },
         { key: chunkKeyOf(chunkCoord(3, 0)), buffers: far },
       ])
-      const live = () => three.meshes().filter((mesh) => three.scene().members().includes(mesh))
+      const live = () => three.meshes().filter((mesh) => sceneObjects(three).includes(mesh))
       yield* renderer.draw(mirroredCameraState(poseAt(0, 0, 0, 0, 0)))
       const one = requiredTestValue(live()[0])
       expect(one.geometry.index()?.array.length).toBe(6)
@@ -2163,12 +2176,12 @@ describe('drawing', () => {
       yield* renderer.setChunk(chunkKeyOf(chunkCoord(0, 0)), buildChunkGeometry([quad({ lx: 10, lz: -10 })]))
       yield* renderer.setChunk(chunkKeyOf(chunkCoord(1, 0)), buildChunkGeometry([]))
       yield* renderer.draw(mirroredCameraState(poseAt(0, 0, 0, 0, 0)))
-      expect(three.meshes().filter((mesh) => three.scene().members().includes(mesh)).map(({ visible }) => visible))
+      expect(three.meshes().filter((mesh) => sceneObjects(three).includes(mesh)).map(({ visible }) => visible))
         .toStrictEqual([false])
 
       yield* renderer.resize(200, 100)
       yield* renderer.draw(mirroredCameraState(poseAt(0, 0, 0, 0, 0)))
-      expect(three.meshes().filter((mesh) => three.scene().members().includes(mesh)).map(({ visible }) => visible))
+      expect(three.meshes().filter((mesh) => sceneObjects(three).includes(mesh)).map(({ visible }) => visible))
         .toStrictEqual([true])
     }),
   )
@@ -2300,7 +2313,7 @@ describe('canvas weather', () => {
       // lightning buffer; rain keeps the latter attached but hidden.
       expect(three.geometries()).toHaveLength(2)
       expect(three.materials()).toHaveLength(2)
-      expect(three.scene().members()).toHaveLength(2)
+      expect(sceneObjects(three)).toHaveLength(2)
       const {
         lightningGeometry,
         lightningMesh,
@@ -2338,7 +2351,7 @@ describe('canvas weather', () => {
       expect(particleGeometry.disposed()).toBe(true)
       expect(lightningGeometry.disposed()).toBe(true)
       expect(three.materials()[1]?.disposed()).toBe(true)
-      expect(three.scene().members()).toStrictEqual([])
+      expect(sceneObjects(three)).toStrictEqual([])
     }),
   )
 
@@ -2360,7 +2373,7 @@ describe('canvas weather', () => {
 
       yield* renderer.dispose
       expect(three.geometries().map((geometry) => geometry.disposed())).toStrictEqual([true, true])
-      expect(three.scene().members()).toStrictEqual([])
+      expect(sceneObjects(three)).toStrictEqual([])
     }),
   )
 })
@@ -2487,13 +2500,13 @@ describe('three-weather-runtime: direct precipitation resource construction', ()
       })
       const ownedMeshes = [...three.meshes()]
       expect(ownedMeshes).toHaveLength(2)
-      expect(three.scene().members()).toHaveLength(2)
+      expect(sceneObjects(three)).toHaveLength(2)
 
       yield* resource.dispose
       expect(removeCalls).toBe(2)
       expect(removedObjects).toStrictEqual(ownedMeshes)
       expect(three.geometries().map((geometry) => geometry.disposed())).toStrictEqual([true, true])
-      expect(three.scene().members()).toStrictEqual([])
+      expect(sceneObjects(three)).toStrictEqual([])
 
       yield* resource.dispose
       expect(removeCalls).toBe(2)
@@ -2562,7 +2575,7 @@ describe('teardown', () => {
       expect(three.geometries().map((geometry) => geometry.disposed())).toStrictEqual([true, true])
       expect(three.materials()[0]?.disposed()).toBe(true)
       expect(three.renderer().disposed()).toBe(true)
-      expect(three.scene().members()).toStrictEqual([])
+      expect(sceneObjects(three)).toStrictEqual([])
       expect(yield* renderer.chunkKeys).toStrictEqual([])
     }),
   )
@@ -2579,7 +2592,7 @@ describe('teardown', () => {
 
       expect(three.geometries().every((geometry) => geometry.disposed())).toBe(true)
       expect(three.materials()[1]?.disposed()).toBe(true)
-      expect(three.scene().members()).toStrictEqual([])
+      expect(sceneObjects(three)).toStrictEqual([])
       expect(yield* renderer.entityCount).toBe(0)
       expect(yield* renderer.entitySnapshot).toStrictEqual([])
     }),
@@ -2703,7 +2716,7 @@ describe('makeProductionWorldRenderer', () => {
       expect(renderer.waterMaterial.depthWrite).toBe(false)
       expect(renderer.waterMaterial.forceSinglePass).toBe(true)
       expect(three.shaderMaterials()[4]?.uniforms['uAtlas']?.value).toBe(atlas)
-      expect(three.scene().members()).toContain(renderer.particles.mesh)
+      expect(sceneObjects(three)).toContain(renderer.particles.mesh)
 
       const layerBuffers = buildChunkGeometry([quad()])
       yield* renderer.setChunks([{
@@ -2757,7 +2770,7 @@ describe('makeProductionWorldRenderer', () => {
       expect(transparentSolidMaterial.uniforms['uResolution']).toBeUndefined()
 
       yield* renderer.dispose
-      expect(three.scene().members()).toStrictEqual([])
+      expect(sceneObjects(three)).toStrictEqual([])
       expect(three.shaderMaterials().every((material) => material.disposed())).toBe(true)
       expect(three.renderer().disposed()).toBe(true)
     }),

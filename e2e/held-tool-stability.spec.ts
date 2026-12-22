@@ -30,7 +30,7 @@ test(`held ${kind} remains pixel-identical across five repeated captures`, async
   await page.evaluate(async (settings) => {
     const { CLEAR_COLOR, FAR, FOV, FOUR, HEIGHT, NEAR, ONE, SEVEN, SIDE, TWO, WIDTH, ZERO } = settings
     const browser = globalThis as unknown as { document: { body: { replaceChildren: () => void; append: (element: unknown) => void } } }
-    const modulePaths = { component: '/src/application/held-tool-renderer.ts', three: '/node_modules/three/build/three.module.js' }
+    const modulePaths = { component: '/src/index.ts', three: '/node_modules/three/build/three.module.js' }
     const [THREE, { createHeldToolRenderer }] = await Promise.all([import(modulePaths.three), import(modulePaths.component)])
     const configureCanvas = () => {
       browser.document.body.replaceChildren()
