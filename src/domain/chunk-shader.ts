@@ -327,6 +327,8 @@ export const CHUNK_SHADER_UNIFORMS = {
 
 const CHUNK_ALPHA_TEST_UNIFORM = 'uAlphaTest'
 
+type ChunkShaderText = string
+
 /**
  * The clock uniform and the frame selector the vertex stage calls.
  *
@@ -334,12 +336,12 @@ const CHUNK_ALPHA_TEST_UNIFORM = 'uAlphaTest'
  * and animation kind, and a software rasteriser pays the selector's branch chain
  * for every covered pixel.
  */
-export const chunkVertexFrameSelection = (): string => `
+export const chunkVertexFrameSelection = (): ChunkShaderText => `
 uniform float ${CHUNK_SHADER_UNIFORMS.time};
 ${chunkTextureFrameShaderFunction()}`
 
 /** Write the selected frame tile into the varying the fragment stage samples. */
-export const chunkVertexTileAssignment = (): string =>
+export const chunkVertexTileAssignment = (): ChunkShaderText =>
   `vTileIndex = chunkTextureFrameTile(
     ${CHUNK_SHADER_ATTRIBUTES.tileIndex},
     ${CHUNK_SHADER_ATTRIBUTES.animationKind},
@@ -412,8 +414,6 @@ void main() {
  * `MAX_SHADE_BYTE` has no counterpart in the shader — which is correct rather
  * than an omission.
  */
-type ChunkShaderText = string
-
 export const chunkFragmentDeclarations = (): ChunkShaderText => `
 uniform sampler2D ${CHUNK_SHADER_UNIFORMS.atlas};
 uniform float ${CHUNK_SHADER_UNIFORMS.time};
