@@ -4,7 +4,8 @@
  * This closes the two domain-to-GPU seams that the geometry and lighting
  * modules describe: `./voxel-lighting.ts` packs `R = AO, G = sky, B = block`,
  * and `./block-texture-map.ts` assigns a tile to each face. This module
- * resolves both values per fragment. `application/world-renderer-materials.ts`
+ * resolves the animation frame per vertex and the atlas sample and light per
+ * fragment. `application/world-renderer-materials.ts`
  * binds the generated source to a `ShaderMaterial` for the production renderer.
  *
  * ---------------------------------------------------------------------------
@@ -326,9 +327,30 @@ export const CHUNK_SHADER_UNIFORMS = {
 
 const CHUNK_ALPHA_TEST_UNIFORM = 'uAlphaTest'
 
+type ChunkShaderText = string
+
 /**
- * The vertex stage: pass through material attributes and compute fixed
- * per-face brightness from the normal.
+ * The clock uniform and the frame selector the vertex stage calls.
+ *
+ * Per vertex and not per fragment: every vertex of a quad carries the same tile
+ * and animation kind, and a software rasteriser pays the selector's branch chain
+ * for every covered pixel.
+ */
+export const chunkVertexFrameSelection = (): ChunkShaderText => `
+uniform float ${CHUNK_SHADER_UNIFORMS.time};
+${chunkTextureFrameShaderFunction()}`
+
+/** Write the selected frame tile into the varying the fragment stage samples. */
+export const chunkVertexTileAssignment = (): ChunkShaderText =>
+  `vTileIndex = chunkTextureFrameTile(
+    ${CHUNK_SHADER_ATTRIBUTES.tileIndex},
+    ${CHUNK_SHADER_ATTRIBUTES.animationKind},
+    ${CHUNK_SHADER_UNIFORMS.time}
+  );`
+
+/**
+ * The vertex stage: select the animation frame, pass through material attributes
+ * and compute fixed per-face brightness from the normal.
  *
  * THE FACE TERM IS DERIVED FROM THE NORMAL HERE AND FROM `FaceDirection` IN
  * `./voxel-lighting.ts`, and that is a genuine divergence in method rather than
@@ -351,15 +373,13 @@ attribute float ${CHUNK_SHADER_ATTRIBUTES.animationKind};
 varying vec2 vUv;
 varying vec3 vColor;
 varying float vTileIndex;
-varying float vAnimationKind;
 varying float vFaceBrightness;
 varying float vFogDepth;
-
+${chunkVertexFrameSelection()}
 void main() {
   vUv = uv;
   vColor = color;
-  vTileIndex = ${CHUNK_SHADER_ATTRIBUTES.tileIndex};
-  vAnimationKind = ${CHUNK_SHADER_ATTRIBUTES.animationKind};
+  ${chunkVertexTileAssignment()}
 
   // Vanilla Minecraft's fixed per-face brightness. Values from FACE_BRIGHTNESS
   // in domain/voxel-lighting.ts; only the dispatch is normal-based here.
@@ -394,8 +414,6 @@ void main() {
  * `MAX_SHADE_BYTE` has no counterpart in the shader — which is correct rather
  * than an omission.
  */
-type ChunkShaderText = string
-
 export const chunkFragmentDeclarations = (): ChunkShaderText => `
 uniform sampler2D ${CHUNK_SHADER_UNIFORMS.atlas};
 uniform float ${CHUNK_SHADER_UNIFORMS.time};
@@ -408,7 +426,6 @@ uniform float ${CHUNK_ALPHA_TEST_UNIFORM};
 varying vec2 vUv;
 varying vec3 vColor;
 varying float vTileIndex;
-varying float vAnimationKind;
 varying float vFaceBrightness;
 varying float vFogDepth;
 
@@ -419,15 +436,11 @@ const float TILE_GUTTER_UV = ${glslFloat(TILE_GUTTER_PIXELS / ATLAS_PIXELS)};
 const float TILE_UV_SPAN = ${glslFloat(TILE_UV_SPAN)};
 `
 
-export const chunkFragmentShadeFunction = (): ChunkShaderText => `${chunkTextureFrameShaderFunction()}
+export const chunkFragmentShadeFunction = (): ChunkShaderText => `
 vec4 shadeChunkSurface() {
   // Undo the interpolation: every vertex of a quad carries the same index, so
   // the varying is that index up to float error.
-  float tile = chunkTextureFrameTile(
-    floor(vTileIndex + 0.5),
-    floor(vAnimationKind + 0.5),
-    ${CHUNK_SHADER_UNIFORMS.time}
-  );
+  float tile = floor(vTileIndex + 0.5);
   float column = mod(tile, ATLAS_COLUMNS);
   float row = floor(tile / ATLAS_COLUMNS);
 
@@ -444,9 +457,14 @@ vec4 shadeChunkSurface() {
   vec2 hi = lo + vec2(TILE_UV_SPAN);
 
   vec4 texel = texture2D(${CHUNK_SHADER_UNIFORMS.atlas}, mix(lo, hi, inTile));
+  // three defines USE_ALPHATEST only for a material whose alphaTest is above 0.
+  // A shader that contains discard loses the early depth test, so the layers
+  // that never discard must not compile it.
+#ifdef USE_ALPHATEST
   if (texel.a < ${CHUNK_ALPHA_TEST_UNIFORM}) {
     discard;
   }
+#endif
 
   // R = ambient occlusion, G = sky light, B = block light. Packed by
   // packedLightColor in domain/voxel-lighting.ts, already 0..1 because the

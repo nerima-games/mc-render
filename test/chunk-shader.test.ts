@@ -98,7 +98,7 @@ describe('the fragment source carries the CPU path`s coefficients', () => {
 
   it.effect('selects manifest frame tiles from the block animation kind and uniform clock', () =>
     Effect.sync(() => {
-      const source = chunkFragmentShader()
+      const source = chunkVertexShader()
 
       expect(source).toContain('uniform float uTime;')
       for (const kind of [
@@ -123,9 +123,9 @@ describe('the fragment source carries the CPU path`s coefficients', () => {
         expect(source).toContain(`return ${glslFloat(frameTile)};`)
       }
       expect(source).toContain('mod(floor(time *')
-      expect(source).toContain('floor(vAnimationKind + 0.5),\n    uTime')
       expect(source).not.toContain('animationOffset')
-      expect(source).toContain('mix(lo, hi, inTile)')
+      expect(chunkFragmentShader()).not.toContain('chunkTextureFrameTile')
+      expect(chunkFragmentShader()).toContain('mix(lo, hi, inTile)')
     }),
   )
 
@@ -141,6 +141,12 @@ describe('the fragment source carries the CPU path`s coefficients', () => {
       expect(discardAt).toBeGreaterThan(sampleAt)
       expect(discardAt).toBeLessThan(lightingAt)
       expect(source).not.toContain('texel.a <= uAlphaTest')
+    }),
+  )
+
+  it.effect('compiles the discard only for a material that alpha-tests', () =>
+    Effect.sync(() => {
+      expect(chunkFragmentShader()).toMatch(/#ifdef USE_ALPHATEST\s+if \([^)]*\) \{\s*discard;\s*\}\s*#endif/)
     }),
   )
 
@@ -253,9 +259,10 @@ describe('the vertex source', () => {
     Effect.sync(() => {
       const source = chunkVertexShader()
       expect(source).toContain(`attribute float ${CHUNK_SHADER_ATTRIBUTES.tileIndex}`)
-      expect(source).toContain(`vTileIndex = ${CHUNK_SHADER_ATTRIBUTES.tileIndex}`)
+      expect(source).toContain(
+        `vTileIndex = chunkTextureFrameTile(\n    ${CHUNK_SHADER_ATTRIBUTES.tileIndex},\n    ${CHUNK_SHADER_ATTRIBUTES.animationKind},`,
+      )
       expect(source).toContain(`attribute float ${CHUNK_SHADER_ATTRIBUTES.animationKind}`)
-      expect(source).toContain(`vAnimationKind = ${CHUNK_SHADER_ATTRIBUTES.animationKind}`)
     }),
   )
 })
