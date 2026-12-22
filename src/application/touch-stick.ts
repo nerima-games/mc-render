@@ -1,9 +1,9 @@
+import { GAMEPLAY_LISTENER_TARGET, type TouchPoint } from '../domain/input-bindings.js'
 import type {
   TouchLookContact,
   TouchLookContactPhase,
   TouchLookControllerState,
 } from './browser-input-adapter.js'
-import { GAMEPLAY_LISTENER_TARGET, type TouchPoint } from '../domain/input-bindings.js'
 import type { InputEvent } from './input-service.js'
 
 /** Deflection, in the contact's units, past which the stick also sprints. */
@@ -12,9 +12,11 @@ export const TOUCH_STICK_RADIUS = 66
 /** Deflection, in the contact's units, up to which the stick holds nothing. */
 export const TOUCH_STICK_DEADZONE = 16
 
-/* sin(22.5°): an axis joins the direction when the finger is within 67.5° of it,
-   which splits the circle into eight equal sectors. */
-const AXIS_SHARE = Math.sin(Math.PI / 8)
+const SECTOR_COUNT = 8
+
+/* Sine of 22.5°: an axis joins the direction when the finger is within 67.5° of
+   it, which splits the circle into eight equal sectors. */
+const AXIS_SHARE = Math.sin(Math.PI / SECTOR_COUNT)
 
 export type TouchStickAction = 'moveForward' | 'moveBackward' | 'moveLeft' | 'moveRight' | 'sprint'
 
@@ -43,6 +45,9 @@ export type TouchStickStep = {
   /** Dispatch these to `InputService`, in order. */
   readonly events: ReadonlyArray<InputEvent>
 }
+
+const isFinitePoint = (point: TouchPoint): boolean =>
+  Number.isFinite(point.positionX) && Number.isFinite(point.positionY)
 
 const actionsFor = (origin: TouchPoint, position: TouchPoint): ReadonlyArray<TouchStickAction> => {
   const rightward = position.positionX - origin.positionX
@@ -86,6 +91,29 @@ export const resetTouchStick = (state: TouchStickState): TouchStickStep => ({
   state: TOUCH_STICK_IDLE,
 })
 
+const startTouchStick = (state: TouchStickState, contact: TouchLookContact): TouchStickStep => {
+  const position: TouchPoint = { positionX: contact.clientX, positionY: contact.clientY }
+  if (state.activeIdentifier !== null || !isFinitePoint(position)) {
+    return { events: [], state }
+  }
+  return {
+    events: [],
+    state: { actions: [], activeIdentifier: contact.identifier, origin: position, position },
+  }
+}
+
+const moveTouchStick = (state: TouchStickState, contact: TouchLookContact): TouchStickStep => {
+  const position: TouchPoint = { positionX: contact.clientX, positionY: contact.clientY }
+  if (!isFinitePoint(position)) {
+    return { events: [], state }
+  }
+  const actions = actionsFor(state.origin, position)
+  return {
+    events: eventsBetween(state.actions, actions),
+    state: { ...state, actions, position },
+  }
+}
+
 /**
  * Advance the movement stick by one DOM touch event from the surface the host
  * reserves for it.
@@ -98,30 +126,14 @@ export const advanceTouchStick = (
   phase: TouchLookContactPhase,
   contact: TouchLookContact,
 ): TouchStickStep => {
-  const unchanged: TouchStickStep = { events: [], state }
-  const position: TouchPoint = { positionX: contact.clientX, positionY: contact.clientY }
-  const finite = Number.isFinite(position.positionX) && Number.isFinite(position.positionY)
   if (phase === 'start') {
-    if (state.activeIdentifier !== null || !finite) {
-      return unchanged
-    }
-    return {
-      events: [],
-      state: { actions: [], activeIdentifier: contact.identifier, origin: position, position },
-    }
+    return startTouchStick(state, contact)
   }
   if (contact.identifier !== state.activeIdentifier) {
-    return unchanged
+    return { events: [], state }
   }
-  if (phase === 'end' || phase === 'cancel') {
-    return resetTouchStick(state)
+  if (phase === 'move') {
+    return moveTouchStick(state, contact)
   }
-  if (!finite) {
-    return unchanged
-  }
-  const actions = actionsFor(state.origin, position)
-  return {
-    events: eventsBetween(state.actions, actions),
-    state: { ...state, actions, position },
-  }
+  return resetTouchStick(state)
 }

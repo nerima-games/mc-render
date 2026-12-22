@@ -30,7 +30,12 @@ const moved = (rightward: number, downward: number, from: TouchStickState = star
   advanceTouchStick(from, 'move', at(rightward, downward))
 
 const summary = (events: ReadonlyArray<InputEvent>): ReadonlyArray<string> =>
-  events.map((event) => `${event.kind}:${'action' in event ? event.action : ''}`)
+  events.map((event) => {
+    if ('action' in event) {
+      return `${event.kind}:${event.action}`
+    }
+    return event.kind
+  })
 
 const FAR = TOUCH_STICK_RADIUS - 1
 

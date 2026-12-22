@@ -886,7 +886,7 @@ describe('the latching sneak button', () => {
       addEventListener: (type: string, listener: DomListener) => {
         listeners.set(type, listener)
       },
-      removeEventListener: () => {},
+      removeEventListener: noop,
     }
     const input = yield* makeInputService()
     installInputListeners(
@@ -897,7 +897,7 @@ describe('the latching sneak button', () => {
     const fire = (type: string, identifier: number): void => {
       listeners.get(type)?.({
         changedTouches: [{ identifier, target: sneakButton }],
-        preventDefault: () => {},
+        preventDefault: noop,
         target: sneakButton,
       })
     }

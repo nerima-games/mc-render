@@ -698,6 +698,25 @@ type TouchDispatchState = {
   readonly touchControls: ReadonlyArray<TouchControlTarget>
 }
 
+type HeldTouchPress = {
+  readonly identifier: number
+  readonly action: InputAction
+  readonly target: ListenerTarget
+}
+
+/** One `touchpress` per action, however many fingers are on its controls. */
+const holdTouchAction = (
+  state: TouchDispatchState,
+  { identifier, action, target }: HeldTouchPress,
+): void => {
+  state.touchActions.set(identifier, action)
+  const count = state.touchActionCounts.get(action) ?? NO_FINGERS_HOLDING
+  state.touchActionCounts.set(action, count + ONE_FINGER_HOLDING)
+  if (count === NO_FINGERS_HOLDING) {
+    state.runSync(state.input.dispatch({ action, kind: 'touchpress', target }))
+  }
+}
+
 const dispatchTouchPress = (
   state: TouchDispatchState,
   contact: TouchContact,
@@ -716,12 +735,7 @@ const dispatchTouchPress = (
     state.runSync(state.input.dispatch({ action, kind: 'touchtoggle', target }))
     return
   }
-  state.touchActions.set(contact.identifier, action)
-  const count = state.touchActionCounts.get(action) ?? NO_FINGERS_HOLDING
-  state.touchActionCounts.set(action, count + ONE_FINGER_HOLDING)
-  if (count === NO_FINGERS_HOLDING) {
-    state.runSync(state.input.dispatch({ action, kind: 'touchpress', target }))
-  }
+  holdTouchAction(state, { action, identifier: contact.identifier, target })
 }
 
 const dispatchTouchRelease = (
