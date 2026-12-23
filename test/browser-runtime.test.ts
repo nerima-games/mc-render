@@ -1891,7 +1891,9 @@ describe('production post-processing', () => {
     const renderer = new THREE.WebGLRenderer()
     const scene = new THREE.Scene()
     const water = waterMesh(new Float32Array([0, 1]))
+    // Glass and ice are drawn with the same translucent material as water.
     const glass = waterMesh(new Float32Array([0, 0]))
+    glass.material = water.material
     const unflagged = waterMesh(undefined)
     ;(scene.children as Array<unknown>).push(water, glass, unflagged)
     const session = createProductionPostProcessingFactory({
@@ -1901,12 +1903,13 @@ describe('production post-processing', () => {
       ...overrides,
     })({ camera: new THREE.PerspectiveCamera(), renderer, scene, viewport: { height: 8, width: 8 } })
     return {
-      glass: glass as unknown as FakeWater,
+      glRenderer: renderer,
       renderer: renderer as unknown as Readonly<{ pixelRatio: number }>,
       reports,
       scene,
       session,
       setQuality: (next: typeof quality) => { quality = next },
+      unflagged: unflagged as unknown as FakeWater,
       water: water as unknown as FakeWater,
     }
   }
@@ -1917,7 +1920,7 @@ describe('production post-processing', () => {
   const refractionValid = ({ material }: FakeWater): unknown => material.uniforms['uRefractionValid']?.value
 
   it('binds the refraction texture to water meshes only, on the throttled frames', () => {
-    const { glass, reports, session, water } = setup()
+    const { reports, session, unflagged, water } = setup()
 
     session.render(chain)
     session.render(chain)
@@ -1929,10 +1932,31 @@ describe('production post-processing', () => {
     expect(refractionValid(water)).toBe(1)
     expect(water.material.uniforms['uRefractionMap']?.value).not.toBeNull()
     expect(water.material.uniforms['uResolution']?.value).toStrictEqual([8, 8])
-    expect(refractionValid(glass)).toBe(0)
+    expect(refractionValid(unflagged)).toBe(0)
 
     session.dispose()
     expect(refractionValid(water)).toBe(0)
+  })
+
+  it('never draws into the refraction target while a visible mesh samples it', () => {
+    const { glRenderer, scene, session } = setup()
+    const sampledWhileDrawn: Array<number> = []
+    vi.spyOn(glRenderer, 'render').mockImplementation(() => {
+      const target = glRenderer.getRenderTarget()
+      if (target === null) {
+        return
+      }
+      sampledWhileDrawn.push(scene.children.filter((mesh) =>
+        mesh instanceof THREE.Mesh && mesh.visible && mesh.material instanceof THREE.ShaderMaterial &&
+        mesh.material.uniforms['uRefractionMap']?.value === target.texture).length)
+    })
+
+    session.render(chain)
+    session.render(chain)
+    session.render(chain)
+
+    expect(sampledWhileDrawn).toStrictEqual([0, 0])
+    session.dispose()
   })
 
   it('follows the quality and pixel ratio read at draw time', () => {

@@ -131,4 +131,37 @@ describe('partial re-meshing through the chunk store mesher', () => {
       expect(yield* attachment.chunkStatistics(ORIGIN)).toBeUndefined()
       yield* attachment.detach
     }))
+
+  it.effect('counts water apart from the other fluids, and each fluid quad once', () =>
+    Effect.gen(function* () {
+      const { resident } = world()
+      for (const [lx, name] of [[4, 'water'], [10, 'lava']] as const) {
+        const block = BlockId(Option.getOrThrow(blockIdOf(name)))
+        setBlockAt(resident.blocks, LocalAxis(lx), BlockAxis(30), LocalAxis(4), block)
+      }
+      let drained = false
+      const store: RendererChunkStore = {
+        getLight: () => Effect.succeed({ _tag: 'Light' as const, block: 15, sky: 15 }),
+        neighbours: () => Effect.succeed({}),
+        peek: () => Effect.succeed(resident),
+        subscribeDirty: Effect.succeed({
+          drain: Effect.sync(() => {
+            const changed = [ORIGIN].slice(Number(drained))
+            drained = true
+            return { changed, removed: [] }
+          }),
+          unsubscribe: Effect.void,
+        }),
+      }
+      const renderer = yield* makeWorldRenderer(makeFakeThree(), FAKE_CANVAS, { height: 360, width: 640 })
+      const attachment = yield* attachChunkStoreRenderer(renderer, store)
+      yield* attachment.update
+      const quads = (yield* attachment.chunkStatistics(ORIGIN))!.quads
+      const mesh = yield* makeChunkStoreMesher(store)(ORIGIN)
+
+      expect(quads.water).toBeGreaterThan(0)
+      expect(quads.fluid).toBeGreaterThan(0)
+      expect(quads.water + quads.fluid).toBe(mesh?.fluids?.length)
+      yield* attachment.detach
+    }))
 })
