@@ -156,7 +156,7 @@ describe('partial re-meshing through the chunk store mesher', () => {
       const renderer = yield* makeWorldRenderer(makeFakeThree(), FAKE_CANVAS, { height: 360, width: 640 })
       const attachment = yield* attachChunkStoreRenderer(renderer, store)
       yield* attachment.update
-      const quads = (yield* attachment.chunkStatistics(ORIGIN))!.quads
+      const { quads } = (yield* attachment.chunkStatistics(ORIGIN))!
       const mesh = yield* makeChunkStoreMesher(store)(ORIGIN)
 
       expect(quads.water).toBeGreaterThan(0)
