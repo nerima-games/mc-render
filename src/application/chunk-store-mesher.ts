@@ -60,7 +60,9 @@ import {
   lodForDistance,
   lodThresholdsForRenderDistance,
 } from '../domain/level-of-detail.js'
+import { type PartialRemesh, type PartialRemeshCache, makePartialRemeshCache } from './chunk-partial-remesh.js'
 import type { BlockShapeKind } from '../domain/meshing-vocabulary.js'
+import type { ChunkRemesh } from '../domain/chunk-mesh-statistics.js'
 import type { WorkerPool } from './worker-pool.js'
 import type { WorldRenderer } from './world-renderer.js'
 import { meshBlockShapes } from '../domain/block-shapes.js'
@@ -381,14 +383,12 @@ const assembleWorldgenMesh = (
     })
 }
 
-const meshWorldgenChunk = (
+const meshWorldgenLayers = (
   input: MeshingChunkInput,
   config: RenderMeshConfig,
   lod: LodLevel,
-): Result.Result<ChunkMesh, ChunkMesherError> =>
-  Result.map(meshChunk(input.chunk, input.neighbours, config), (meshedLayers) =>
-    assembleWorldgenMesh(input, config, simplifyMesh(meshedLayers, lod)),
-  )
+): Result.Result<MeshLayers, ChunkMesherError> =>
+  Result.map(meshChunk(input.chunk, input.neighbours, config), (meshedLayers) => simplifyMesh(meshedLayers, lod))
 
 type MeshingPool = Pick<
   WorkerPool<ChunkMeshingWorkerPayload, ChunkMeshingWorkerResult>,
@@ -397,6 +397,11 @@ type MeshingPool = Pick<
 
 export type ChunkStoreMeshingOptions = {
   readonly workerPool?: MeshingPool
+  /**
+   * Keep each LOD 0 chunk's blocks and quads, and re-mesh only the changed box.
+   * Partial re-meshes run on the calling thread.
+   */
+  readonly partialRemesh?: boolean
 } & (
   | { readonly renderDistance?: undefined; readonly cameraChunk?: undefined }
   | { readonly renderDistance: RenderDistanceChunks; readonly cameraChunk: () => ChunkCoord }
@@ -518,15 +523,19 @@ const makeMeshedLodTracker = (options: ChunkStoreMeshingOptions): MeshedLodTrack
 
 const withMesherCapabilities = (
   mesher: ChunkMesher,
-  lodTracker: MeshedLodTracker,
-  options: ChunkStoreMeshingOptions,
+  { cache, lodTracker, options }: {
+    readonly cache: PartialRemeshCache | undefined
+    readonly lodTracker: MeshedLodTracker
+    readonly options: ChunkStoreMeshingOptions
+  },
 ): ChunkMesher => {
   const refreshLod = lodTracker.refresh
-  if (options.workerPool === undefined && refreshLod === undefined) {
+  if (options.workerPool === undefined && refreshLod === undefined && cache === undefined) {
     return mesher
   }
   const cancelChunk = (coord: ChunkCoord): Effect.Effect<void> => {
     lodTracker.remove(coord)
+    cache?.forget(coord)
     return Effect.asVoid(options.workerPool?.cancel(`${coord.cx},${coord.cz}`) ?? Effect.void)
   }
   let enhancedMesher = Object.assign(mesher, { cancel: cancelChunk })
@@ -558,7 +567,7 @@ const meshInWorker = ({
   readonly lod: LodLevel
   readonly workerPool: MeshingPool
   readonly workerKey: string
-}): Effect.Effect<ChunkMesh | undefined, ChunkMesherError> =>
+}): Effect.Effect<MeshLayers | undefined, ChunkMesherError> =>
   Effect.gen(function* () {
     // Keep the local input attached for block-shape assembly after the worker replies.
     const workerInput = structuredClone(input)
@@ -577,8 +586,15 @@ const meshInWorker = ({
     if (outcome.result._tag === 'failed') {
       return yield* Effect.fail(outcome.result.error)
     }
-    return assembleWorldgenMesh(input, config, outcome.result.layers)
+    return outcome.result.layers
   })
+
+const makeOptionalRemeshCache = (enabled: boolean | undefined): PartialRemeshCache | undefined => {
+  if (enabled === true) {
+    return makePartialRemeshCache()
+  }
+  return undefined
+}
 
 /** Adapt a worldgen chunk store to the renderer's pull-based meshing port. */
 export const makeChunkStoreMesher = (
@@ -588,25 +604,63 @@ export const makeChunkStoreMesher = (
 ): ChunkMesher => {
   const { workerPool } = options
   const lodTracker = makeMeshedLodTracker(options)
+  const cache = makeOptionalRemeshCache(options.partialRemesh)
+  const meshLayers = (
+    input: MeshingChunkInput,
+    lod: LodLevel,
+    coord: ChunkCoord,
+  ): Effect.Effect<MeshLayers | undefined, ChunkMesherError> => {
+    if (workerPool === undefined) {
+      return Effect.fromResult(meshWorldgenLayers(input, config, lod))
+    }
+    return meshInWorker({ config, input, lod, workerKey: `${coord.cx},${coord.cz}`, workerPool })
+  }
+  /** Only LOD 0 geometry can be spliced: simplification is not local to a box. */
+  const remeshPartially = (
+    input: MeshingChunkInput,
+    lod: LodLevel,
+    coord: ChunkCoord,
+  ): Effect.Effect<PartialRemesh | undefined, ChunkMesherError> => {
+    if (cache === undefined || lod !== LOD_FINEST) {
+      cache?.forget(coord)
+      return Effect.succeed(undefined)
+    }
+    return Effect.fromResult(cache.remesh(coord, input, config))
+  }
+  /** `undefined` when the worker job was cancelled. */
+  const meshOrSplice = (
+    input: MeshingChunkInput,
+    lod: LodLevel,
+    coord: ChunkCoord,
+  ): Effect.Effect<{ readonly layers: MeshLayers; readonly remesh: ChunkRemesh } | undefined, ChunkMesherError> =>
+    Effect.gen(function* () {
+      const partial = yield* remeshPartially(input, lod, coord)
+      if (partial) {
+        return { layers: partial.layers, remesh: { kind: 'partial' as const, region: partial.region } }
+      }
+      const layers = yield* meshLayers(input, lod, coord)
+      if (layers === undefined) {
+        return undefined
+      }
+      return { layers, remesh: { kind: 'full' as const } }
+    })
   const meshPreparedInput = (
     coord: ChunkCoord,
     input: MeshingChunkInput,
     lod: LodLevel,
-  ): Effect.Effect<ChunkMesh | undefined, ChunkMesherError> => {
-    if (workerPool === undefined) {
-      return Effect.map(Effect.fromResult(meshWorldgenChunk(input, config, lod)), (mesh) => lodTracker.remember(coord, lod, mesh))
-    }
-    return Effect.map(
-      meshInWorker({
-        config,
-        input,
-        lod,
-        workerKey: `${coord.cx},${coord.cz}`,
-        workerPool,
-      }),
-      (mesh) => lodTracker.remember(coord, lod, mesh),
-    )
-  }
+  ): Effect.Effect<ChunkMesh | undefined, ChunkMesherError> =>
+    Effect.gen(function* () {
+      const meshed = yield* meshOrSplice(input, lod, coord)
+      if (meshed === undefined) {
+        return undefined
+      }
+      const { layers, remesh } = meshed
+      if (lod === LOD_FINEST) {
+        cache?.remember(coord, input, layers)
+      }
+      const mesh = Object.assign(assembleWorldgenMesh(input, config, layers), { info: { lod, remesh } })
+      return lodTracker.remember(coord, lod, mesh)
+    })
   const meshChunkFromStore: ChunkMesher = ({ cx, cz }) =>
     Effect.gen(function* () {
       const coord = chunkCoord(ChunkAxis(cx), ChunkAxis(cz))
@@ -619,7 +673,7 @@ export const makeChunkStoreMesher = (
       return yield* meshPreparedInput(coord, input, lod)
     })
 
-  return withMesherCapabilities(meshChunkFromStore, lodTracker, options)
+  return withMesherCapabilities(meshChunkFromStore, { cache, lodTracker, options })
 }
 
 /** `options` with default atlas tiles and chunk lighting, unless the caller supplied overrides. */
@@ -642,6 +696,8 @@ const withDefaultColorForChunk = (store: RendererChunkStore, options: SyncOption
 export type ChunkStoreRendererOptions = SyncOptions & {
   readonly config?: RenderMeshConfig
   readonly workerPool?: MeshingPool
+  /** See `ChunkStoreMeshingOptions.partialRemesh`. */
+  readonly partialRemesh?: boolean
 } & (
   | { readonly renderDistance?: undefined; readonly cameraChunk?: undefined }
   | { readonly renderDistance: RenderDistanceChunks; readonly cameraChunk: () => ChunkCoord }
@@ -656,11 +712,12 @@ export const attachChunkStoreRenderer = (
   const {
     cameraChunk,
     config = KERNEL_MESH_CONFIG,
+    partialRemesh = false,
     renderDistance,
     workerPool,
     ...syncOptions
   } = options
-  const workerPoolOption: { workerPool?: MeshingPool } = {}
+  const workerPoolOption: { partialRemesh: boolean; workerPool?: MeshingPool } = { partialRemesh }
   if (workerPool !== undefined) {
     workerPoolOption.workerPool = workerPool
   }

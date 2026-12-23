@@ -220,6 +220,16 @@ export const makeRenderFrameState = (
  * `test/stage-registration.test.ts` asserts that the declared constraints — not
  * the array order — are what carry the meaning.
  */
+/** A fixed preset, or a getter that lets the host change quality at runtime. */
+export type GraphicsQualitySource = GraphicsQuality | (() => GraphicsQuality)
+
+const qualityReader = (source: GraphicsQualitySource): (() => GraphicsQuality) => {
+  if (typeof source === 'function') {
+    return source
+  }
+  return () => source
+}
+
 export type RenderStagesOptions = {
   readonly state: RenderFrameState
   readonly input: InputServiceApi
@@ -236,6 +246,8 @@ export type RenderStagesOptions = {
   readonly draw?: DrawPort
   readonly control?: PlayerControlPort
   readonly chunkSync?: ChunkSyncPort
+  /** Read by `render:post-fx` every frame. Defaults to `state.quality`. */
+  readonly readQuality?: () => GraphicsQuality
 }
 
 export const renderStages = ({
@@ -245,6 +257,7 @@ export const renderStages = ({
   draw = NO_DRAW_TARGET,
   control = NO_PLAYER_CONTROL,
   chunkSync = NO_CHUNK_SYNC,
+  readQuality,
 }: RenderStagesOptions): ReadonlyArray<StageRegistration> => [
   {
     id: RENDER_STAGE_IDS.input,
@@ -385,6 +398,9 @@ export const renderStages = ({
     // Translate it into EffectComposer passes, while headless ports stay no-op.
     run: () =>
       Effect.gen(function* () {
+        if (readQuality) {
+          yield* Ref.set(state.quality, readQuality())
+        }
         const quality = yield* Ref.get(state.quality)
         const builtFrom = yield* Ref.get(state.postFxBuiltFrom)
         // Rebuild only when the settings object actually changed. Reference
@@ -421,7 +437,7 @@ export const renderStages = ({
  * service this module ships.
  */
 export const renderModule = (
-  quality: GraphicsQuality = QUALITY_PRESETS.high,
+  quality: GraphicsQualitySource = QUALITY_PRESETS.high,
   /**
    * How the host asks for the pointer lock. The default is "this platform has
    * none", which is true in Node and in any preview that has not wired a
@@ -448,8 +464,9 @@ export const renderModule = (
   frameStages: Effect.gen(function* () {
     const input = yield* InputService
     const player = yield* PlayerService
-    const state = yield* makeRenderFrameState(quality)
-    return renderStages({ chunkSync, control, draw, input, player, state })
+    const readQuality = qualityReader(quality)
+    const state = yield* makeRenderFrameState(readQuality())
+    return renderStages({ chunkSync, control, draw, input, player, readQuality, state })
   }),
   layers: InputServiceLayer(defaultBindings(), pointerLock),
 })

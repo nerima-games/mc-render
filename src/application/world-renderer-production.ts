@@ -458,7 +458,10 @@ export const makeProductionWorldRenderer = <
         if (transparentResolution) {transparentResolution.value = [width, height]}
       }))),
       setEnvironment: (environment: RenderEnvironmentPlan) => renderer.setEnvironment(environment).pipe(
-        Effect.tap(() => Effect.sync(() => { frameState.activeDimension = environment.dimension })),
+        Effect.tap(() => Effect.sync(() => {
+          frameState.activeDimension = environment.dimension
+          presentation?.sky.setBackdropVisible(false)
+        })),
       ),
       waterMaterial: water.material,
       waterUniforms: water.uniforms,

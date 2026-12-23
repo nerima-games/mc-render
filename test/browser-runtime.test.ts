@@ -8,12 +8,15 @@ import {
   GpuTimerService,
   GpuTimerServiceLayer,
   BrowserRuntimeUnknownResultSchema,
+  createProductionPostProcessingFactory,
   makeBrowserWorldRuntime as makeBrowserWorldRuntimeEffect,
   makeGpuTimerService,
   MeshingWorkerPoolStartupError,
   startBrowserMeshingWorkerPool,
   type BrowserMeshingWorkerPool,
   type BrowserMeshingWorkerPoolOptions,
+  type ProductionPostProcessingOptions,
+  type ProductionRefractionReport,
 } from '../src/browser.js'
 import { mirroredCameraState } from '../src/domain/camera-mirror.js'
 import { ParticleDeltaSecsSchema, type ParticlePoolInputError } from '../src/domain/particle-pool.js'
@@ -337,7 +340,15 @@ vi.mock('three', () => {
     }
   }
 
-  class FakeScene {}
+  class FakeScene {
+    readonly children: Array<unknown> = []
+    traverse(visit: (object: unknown) => void): void {
+      visit(this)
+      for (const child of this.children) {
+        visit(child)
+      }
+    }
+  }
   class FakeCamera {}
   class FakePerspectiveCamera extends FakeCamera {
     far = 1000
@@ -365,6 +376,8 @@ vi.mock('three', () => {
       min: { x: -0.5, y: -0.5, z: -0.5 },
     }
     boundingBoxComputed = false
+    readonly attributes: Record<string, { readonly array: unknown }> = {}
+    getAttribute(name: string): { readonly array: unknown } | undefined { return this.attributes[name] }
     computeBoundingBox(): void { this.boundingBoxComputed = true }
   }
 
@@ -1847,5 +1860,168 @@ describe('browser world runtime', () => {
       operation: 'initialization',
       reason: 'operation-failed',
     })
+  })
+})
+
+describe('production post-processing', () => {
+  type FakeWater = Readonly<{ material: { readonly uniforms: Record<string, { value: unknown }> } }>
+
+  const waterMesh = (flags: unknown): THREE.Mesh => {
+    const geometry = new THREE.BufferGeometry()
+    Object.assign((geometry as unknown as { attributes: Record<string, unknown> }).attributes, {
+      waterSurface: { array: flags },
+    })
+    return new THREE.Mesh(geometry, new THREE.ShaderMaterial({
+      uniforms: {
+        uRefractionMap: { value: null },
+        uRefractionValid: { value: 0 },
+        uResolution: { value: [1, 1] },
+      },
+    }))
+  }
+
+  const setDevicePixelRatio = (ratio: number): void => {
+    Object.defineProperty(globalThis, 'devicePixelRatio', { configurable: true, value: ratio })
+  }
+
+  const setup = (overrides: Partial<ProductionPostProcessingOptions> = {}) => {
+    setDevicePixelRatio(1)
+    let quality = QUALITY_PRESETS.high
+    const reports: Array<ProductionRefractionReport> = []
+    const renderer = new THREE.WebGLRenderer()
+    const scene = new THREE.Scene()
+    const water = waterMesh(new Float32Array([0, 1]))
+    // Glass and ice are drawn with the same translucent material as water.
+    const glass = waterMesh(new Float32Array([0, 0]))
+    glass.material = water.material
+    const unflagged = waterMesh(undefined)
+    ;(scene.children as Array<unknown>).push(water, glass, unflagged)
+    const session = createProductionPostProcessingFactory({
+      getQuality: () => quality,
+      getViewport: () => ({ height: 8, width: 8 }),
+      onRefraction: (report) => { reports.push(report) },
+      ...overrides,
+    })({ camera: new THREE.PerspectiveCamera(), renderer, scene, viewport: { height: 8, width: 8 } })
+    return {
+      glRenderer: renderer,
+      renderer: renderer as unknown as Readonly<{ pixelRatio: number }>,
+      reports,
+      scene,
+      session,
+      setQuality: (next: typeof quality) => { quality = next },
+      unflagged: unflagged as unknown as FakeWater,
+      water: water as unknown as FakeWater,
+    }
+  }
+  const chain: ReadonlyArray<PostProcessingStep> = [
+    { effects: [], pass: 'render' },
+    { effects: [], pass: 'output' },
+  ]
+  const refractionValid = ({ material }: FakeWater): unknown => material.uniforms['uRefractionValid']?.value
+
+  it('binds the refraction texture to water meshes only, on the throttled frames', () => {
+    const { reports, session, unflagged, water } = setup()
+
+    session.render(chain)
+    session.render(chain)
+    session.render(chain)
+
+    expect(reports.map(({ captured }) => captured)).toContain(true)
+    expect(reports.map(({ captured }) => captured)).toContain(false)
+    expect(reports[0]?.water.visibleMeshCount).toBe(1)
+    expect(refractionValid(water)).toBe(1)
+    expect(water.material.uniforms['uRefractionMap']?.value).not.toBeNull()
+    expect(water.material.uniforms['uResolution']?.value).toStrictEqual([8, 8])
+    expect(refractionValid(unflagged)).toBe(0)
+
+    session.dispose()
+    expect(refractionValid(water)).toBe(0)
+  })
+
+  it('never draws into the refraction target while a visible mesh samples it', () => {
+    const { glRenderer, scene, session } = setup()
+    const sampledWhileDrawn: Array<number> = []
+    vi.spyOn(glRenderer, 'render').mockImplementation(() => {
+      const target = glRenderer.getRenderTarget()
+      if (target === null) {
+        return
+      }
+      sampledWhileDrawn.push(scene.children.filter((mesh) =>
+        mesh instanceof THREE.Mesh && mesh.visible && mesh.material instanceof THREE.ShaderMaterial &&
+        mesh.material.uniforms['uRefractionMap']?.value === target.texture).length)
+    })
+
+    session.render(chain)
+    session.render(chain)
+    session.render(chain)
+
+    expect(sampledWhileDrawn).toStrictEqual([0, 0])
+    session.dispose()
+  })
+
+  it('follows the quality and pixel ratio read at draw time', () => {
+    const { renderer, reports, session, setQuality, water } = setup()
+    session.render(chain)
+    session.render(chain)
+    expect(refractionValid(water)).toBe(1)
+
+    setDevicePixelRatio(1.5)
+    session.render(chain)
+    expect(renderer.pixelRatio).toBe(1.5)
+    session.resize(16, 16)
+
+    setQuality(QUALITY_PRESETS.low)
+    session.render(chain)
+    expect(reports.at(-1)?.captured).toBe(false)
+    expect(refractionValid(water)).toBe(0)
+    session.dispose()
+  })
+
+  it('unbinds the refraction texture when a quality change frees it between captures', () => {
+    const { reports, session, setQuality, water } = setup()
+    setQuality(QUALITY_PRESETS.ultra)
+    session.render(chain)
+    session.render(chain)
+    session.render(chain)
+    expect(refractionValid(water)).toBe(1)
+
+    // The fourth frame is between two captures of the `high` preset.
+    setQuality(QUALITY_PRESETS.high)
+    session.render(chain)
+
+    expect(reports.at(-1)?.captured).toBe(false)
+    expect(refractionValid(water)).toBe(0)
+    session.dispose()
+  })
+
+  it('does not add a resolution uniform to a water material that declares none', () => {
+    const { session, water } = setup()
+    Reflect.deleteProperty(water.material.uniforms, 'uResolution')
+
+    session.render(chain)
+
+    expect(water.material.uniforms).not.toHaveProperty('uResolution')
+    expect(refractionValid(water)).toBe(1)
+    session.dispose()
+  })
+
+  it('reads a host color filter and works without a refraction observer', () => {
+    let filterReads = 0
+    const { renderer, session } = setup({
+      getColorFilter: () => {
+        filterReads += 1
+        return { colorVisionCorrection: 'off' as const, underwater: false }
+      },
+      onRefraction: undefined as never,
+    })
+    setDevicePixelRatio(2)
+
+    session.render([...chain, { effects: ['bloom'], pass: 'composite' }, { effects: [], pass: 'colorCorrection' }])
+
+    expect(renderer.pixelRatio).toBeGreaterThan(1)
+    expect(filterReads).toBeGreaterThan(0)
+    session.resize(4, 4)
+    session.dispose()
+    session.dispose()
   })
 })

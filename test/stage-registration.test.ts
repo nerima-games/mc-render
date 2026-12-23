@@ -787,6 +787,27 @@ describe('renderModule is a real GameModule', () => {
     }),
   )
 
+  it.effect('reads a quality getter on every frame', () =>
+    Effect.gen(function* () {
+      let quality = QUALITY_PRESETS.high
+      const received: Array<ReadonlyArray<string>> = []
+      const module = renderModule(() => quality, undefined, {
+        ...NO_DRAW_TARGET,
+        setPostProcessingChain: (chain) => Effect.sync(() => { received.push(chain.map((step) => step.pass)) }),
+      })
+      const stages = yield* module.frameStages.pipe(
+        Effect.provide(Layer.merge(module.layers, PLAYER_LAYER)),
+      )
+      const postFx = stageById(stages, RENDER_STAGE_IDS.postFx)
+
+      yield* postFx.run(dt).pipe(Effect.provide(FRAME_SERVICES))
+      quality = QUALITY_PRESETS.low
+      yield* postFx.run(dt).pipe(Effect.provide(FRAME_SERVICES))
+
+      expect(received).toStrictEqual([['render', 'gtao', 'composite', 'smaa', 'output'], ['render', 'output']])
+    }),
+  )
+
   it.effect('builds independent state per module, so two renderers cannot share a frame', () =>
     Effect.gen(function* () {
       // plan.md §3.8: app-scope singletons are among the reference's worst bug

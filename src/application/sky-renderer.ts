@@ -32,6 +32,11 @@ export type SkyRendererFailure = SkyRenderInputError | SkyRendererError
 export type SkyRenderer = Readonly<{
   sceneObject: PresentationObject3D
   update: (frame: unknown) => Result.Result<void, SkyRendererFailure>
+  /**
+   * Hide the dome and horizon when something else paints the background, such as
+   * the environment clear colour that carries weather and lightning.
+   */
+  setBackdropVisible: (visible: boolean) => void
   dispose: () => void
 }>
 
@@ -371,7 +376,7 @@ const createSkyMaterials = <
   const horizon = new surface.MeshBasicMaterial({ color: makePresentationColor(HORIZON_COLOR), depthTest: false, depthWrite: false, side: RENDER_PRESENTATION_SIDE.double })
   const sun = new surface.MeshBasicMaterial({ color: makePresentationColor(SUN_COLOR), depthTest: true, depthWrite: false, map: textures.sun ?? null, side: RENDER_PRESENTATION_SIDE.double, transparent: true })
   const moon = new surface.MeshBasicMaterial({ color: makePresentationColor(MOON_COLOR), depthTest: true, depthWrite: false, map: textures.moon ?? null, side: RENDER_PRESENTATION_SIDE.double, transparent: true })
-  const moonShadow = new surface.MeshBasicMaterial({ color: makePresentationColor(SHADOW_COLOR), depthTest: false, depthWrite: false, opacity: makePresentationOpacity(SHADOW_OPACITY), side: RENDER_PRESENTATION_SIDE.double, transparent: true })
+  const moonShadow = new surface.MeshBasicMaterial({ color: makePresentationColor(SHADOW_COLOR), depthTest: true, depthWrite: false, opacity: makePresentationOpacity(SHADOW_OPACITY), side: RENDER_PRESENTATION_SIDE.double, transparent: true })
   const nearCloud = new surface.MeshBasicMaterial({ color: makePresentationColor(CLOUD_BASE_COLOR), depthTest: true, depthWrite: false, opacity: makePresentationOpacity(ZERO), side: RENDER_PRESENTATION_SIDE.double, transparent: true })
   const farCloud = new surface.MeshBasicMaterial({ color: makePresentationColor(CLOUD_FAR_COLOR), depthTest: true, depthWrite: false, opacity: makePresentationOpacity(ZERO), side: RENDER_PRESENTATION_SIDE.double, transparent: true })
   return {
@@ -384,7 +389,7 @@ const createSkyMaterials = <
     nearCloud,
     stars: new surface.PointsMaterial({
       color: makePresentationColor(STAR_COLOR),
-      depthTest: false,
+      depthTest: true,
       depthWrite: false,
       opacity: makePresentationOpacity(ZERO),
       size: makePresentationPointSize(STAR_POINT_SIZE),
@@ -663,5 +668,9 @@ export const createSkyRenderer = <
     disposed = true
     disposeSkyResources(resources)
   }
-  return { dispose, sceneObject: resources.sceneObject, update }
+  const setBackdropVisible = (visible: boolean): void => {
+    resources.objects.backdrop.dome.visible = visible
+    resources.objects.backdrop.horizon.visible = visible
+  }
+  return { dispose, sceneObject: resources.sceneObject, setBackdropVisible, update }
 }

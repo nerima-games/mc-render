@@ -131,6 +131,26 @@ refresh the active pass uniforms for the next draw (`src/browser.ts:1001,1927-19
 - 起動時に `validatePostProcessingChain(chainPasses(chain))` を通し、違反があれば
   開発ビルドで大声で落ちる
 
+### 1.4.1 出荷用のアダプタ（`./browser`）
+
+`createProductionPostProcessingFactory({ getQuality, getViewport, getColorFilter?, onRefraction? })`
+は `makeProductionWorldRenderer` に渡す `postProcessing` を返す。`getQuality` は描画のたびに読み、
+返るオブジェクトが前回と別なら composer を作り直すので、プリセットは同じオブジェクトを返し続ける。
+パスの並びは `setPostProcessingChain` で渡されたチェーンであり、初期値は空（何も描かない）。
+同じ getter を渡した `renderModule` の `render:post-fx` が毎フレーム渡すので、`renderModule` を使わないホストは自分で渡す。
+水面の屈折プリパスもこのアダプタが持ち、`onRefraction` が毎フレームの実行有無と水面の画面占有率を通知する。
+参照描画、`readPixels`、SSIM、GPU 時間の計測はしない。
+
+`advanceAdaptiveQuality` はプリセットを 1 段ずつ上げ下げする純粋関数で、切り替えは getter の返り値を差し替えて反映する。
+
+### 1.4.2 ヒット演出（`domain/hit-feedback`、`createTracerRenderer`）
+
+`applyHitFeedbackEvent(state, event)` と `advanceHitFeedback(state, deltaSecs)` は hit-stop と弾道を値で持つ。
+ホストは `isHitStopped(state)` の間 `draw` を呼ばない（シミュレーションは進める）。
+弾道は `createTracerRenderer(surface)` の `sceneObject` を scene に追加し、`update` に表示中の dimension の
+tracer を渡して描く。
+粒子は §1.6、被弾方向の表示は interaction renderer の `damageDirection` / `damageIntensity` が担う。
+
 ## 1.5 Particle requests and pools
 
 `ParticleService` accepts requests with dimension-aware world positions through
@@ -1235,6 +1255,14 @@ The renderer hides chunks outside the same Chebyshev radius in
 `src/application/world-renderer.ts:1772-1776`. The browser runtime forwards
 `world` options in `src/browser.ts:1513-1532`.
 
+`partialRemesh: true` を `makeChunkStoreMesher` か `attachChunkStoreRenderer` に渡すと、LOD 0 のチャンクは
+変更されたセルとその周囲 1 セルだけを再メッシュする。部分再メッシュは呼び出し元のスレッドで走り、
+初回、LOD 変更、隣接チャンクの出入りでは全体を作り直す。面の集合は全体メッシュと同じだが、quad の分割は異なる。
+
+`attachment.chunkStatistics(coord)` は直近のメッシュの LOD、`full` / `partial`（再メッシュした範囲つき）、
+層ごとの quad 数、面の向きごとの ambient occlusion の分布を返す。
+quad 数の `water` は水、`fluid` は水以外の fluid を数える。
+
 ### 3.6 エンティティ描画の入力
 
 `EntityRenderFrameInputSchema` は入力フレームの検証に使う。ホストは
@@ -1478,7 +1506,7 @@ const RENDER_STAGE_IDS: {
   postFx: StageId         // 'render:post-fx'
 }
 
-const renderModule: (quality?) => GameModule<InputService, never, never, InputService | PlayerService>
+const renderModule: (quality?: GraphicsQuality | (() => GraphicsQuality)) => GameModule<InputService, never, never, InputService | PlayerService>
 const renderStages: (options: RenderStagesOptions) => ReadonlyArray<StageRegistration>
 const makeRenderFrameState: (quality?) => Effect<RenderFrameState>
 const makeRenderStagesForPreview: (quality?) => Effect<{state, stages}, never, InputService | PlayerService>
