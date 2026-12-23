@@ -6,7 +6,7 @@ describe('chunkMeshStatistics', () => {
     const statistics = chunkMeshStatistics({
       blockShapes: [{}],
       crossPlants: [{}, {}],
-      fluids: [{}],
+      fluids: { transparent: [{}], water: [{}, {}] },
       info: { lod: 0, remesh: { kind: 'full' } },
       renderLayers: {
         cutout: [{ ao: 1, direction: 'xPos' }],
@@ -18,7 +18,7 @@ describe('chunkMeshStatistics', () => {
     })
 
     expect(statistics.quads).toStrictEqual({
-      blockShape: 1, crossPlant: 2, cutout: 1, fluid: 1, opaque: 3, specialBlock: 0, transparentSolid: 2, water: 1,
+      blockShape: 1, crossPlant: 2, cutout: 1, fluid: 1, opaque: 3, specialBlock: 0, transparentSolid: 2, water: 3,
     })
     expect(statistics.ambientOcclusion).toStrictEqual({
       xNeg: [0, 0, 0, 0],

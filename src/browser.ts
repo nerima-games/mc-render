@@ -1612,6 +1612,8 @@ const isRefractionWanted = (
 const drawProductionRefraction = (session: ProductionPostProcessingSession, quality: GraphicsQuality): void => {
   const { state, surface } = session
   const target = ensureProductionRefractionTarget(session, quality)
+  // Glass and ice share the water material, so they would sample the target being drawn.
+  setProductionRefraction(state.waterMeshes, null)
   renderRefractionScene(surface, target, state.waterMeshes)
   setProductionRefraction(state.waterMeshes, target.texture)
 }

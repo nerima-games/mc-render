@@ -1261,6 +1261,7 @@ The renderer hides chunks outside the same Chebyshev radius in
 
 `attachment.chunkStatistics(coord)` は直近のメッシュの LOD、`full` / `partial`（再メッシュした範囲つき）、
 層ごとの quad 数、面の向きごとの ambient occlusion の分布を返す。
+quad 数の `water` は水、`fluid` は水以外の fluid を数える。
 
 ### 3.6 エンティティ描画の入力
 

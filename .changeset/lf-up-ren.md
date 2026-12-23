@@ -9,4 +9,4 @@ Add the surface a shipped host needs from the renderer:
 - Hit feedback (`applyHitFeedbackEvent`, `advanceHitFeedback`, `isHitStopped`) and `createTracerRenderer`.
 - `advanceAdaptiveQuality` is now exported.
 
-Rendered images change in two cases. Stars and the moon shadow are now hidden behind terrain instead of drawing over it. After `setEnvironment`, the production renderer no longer draws the sky dome and horizon, so the environment's clear color is visible.
+Rendered images change in two cases, both only in the `./browser` runtime. Stars and the moon shadow are now hidden behind terrain instead of drawing over it. After `setEnvironment`, the production renderer no longer draws the sky dome and horizon, so the environment's clear color is visible.

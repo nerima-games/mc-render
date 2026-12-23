@@ -613,7 +613,7 @@ const meshChangedChunk = (
       colorQuadsForMesh(mesh, geometryInput.blockShapes, geometryInput.crossPlants, geometryInput.specialBlocks),
     )
     return {
-      statistics: chunkMeshStatistics({ ...geometryInput, info: mesh.info ?? UNDESCRIBED_MESH }),
+      statistics: chunkMeshStatistics({ ...geometryInput, fluids: fluidLayers, info: mesh.info ?? UNDESCRIBED_MESH }),
       update: {
         ...(yield* Effect.fromResult(buildLayerGeometryForMesh(geometryInput, chunk, color, fluidLayers, options))),
         key: chunkKeyOf(chunk),

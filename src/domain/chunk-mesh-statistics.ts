@@ -18,7 +18,9 @@ export type ChunkQuadCounts = Readonly<{
   opaque: QuadCount
   cutout: QuadCount
   transparentSolid: QuadCount
+  /** The water cube layer and water fluid quads. */
   water: QuadCount
+  /** Fluid quads other than water. */
   fluid: QuadCount
   crossPlant: QuadCount
   blockShape: QuadCount
@@ -36,7 +38,7 @@ type ShadedFace = Readonly<{ direction: FaceDirection; ao: number }>
 export type ChunkMeshStatisticsInput = Readonly<{
   info: ChunkMeshInfo
   renderLayers: Readonly<Record<'opaque' | 'cutout' | 'transparentSolid' | 'water', ReadonlyArray<object>>>
-  fluids: ReadonlyArray<unknown>
+  fluids: Readonly<{ water: ReadonlyArray<unknown>; transparent: ReadonlyArray<unknown> }>
   crossPlants: ReadonlyArray<unknown>
   blockShapes: ReadonlyArray<unknown>
   specialBlocks: ReadonlyArray<unknown>
@@ -94,10 +96,10 @@ export const chunkMeshStatistics = ({
     blockShape: quadCount(blockShapes.length),
     crossPlant: quadCount(crossPlants.length),
     cutout: quadCount(renderLayers.cutout.length),
-    fluid: quadCount(fluids.length),
+    fluid: quadCount(fluids.transparent.length),
     opaque: quadCount(renderLayers.opaque.length),
     specialBlock: quadCount(specialBlocks.length),
     transparentSolid: quadCount(renderLayers.transparentSolid.length),
-    water: quadCount(renderLayers.water.length),
+    water: quadCount(renderLayers.water.length + fluids.water.length),
   },
 })
