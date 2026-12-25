@@ -1,4 +1,3 @@
-import { Brand, Context, Effect, Layer, Result, Schema } from 'effect'
 import {
   type BlockId,
   BlockIdSchema,
@@ -8,6 +7,7 @@ import {
   WorldPositionSchema,
   blockTypeOfId,
 } from '@nerima-games/mc-kernel'
+import { Brand, Context, Effect, Layer, Result, Schema } from 'effect'
 import {
   MAX_PARTICLE_LIFETIME_SECS,
   MAX_PARTICLE_SPEED_M_PER_SECOND,
@@ -22,8 +22,8 @@ import {
   makeParticlePool,
   spawnParticle,
 } from '../domain/particle-pool.js'
-import { TILE_BY_BLOCK_NAME } from '../domain/block-texture-map.js'
 import { type UvOrigin, tileUvOrigin } from '../domain/texture-atlas.js'
+import { TILE_BY_BLOCK_NAME } from '../domain/block-texture-map.js'
 
 /** Supported host-triggered presentation effects. */
 export const PARTICLE_KINDS = [

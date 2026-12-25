@@ -81,22 +81,23 @@ describe('particles sample texels the shader keeps', () => {
 
   it.effect('every registered block shows its own side texture', () =>
     Effect.gen(function* () {
-      let checked = 0
-      for (const block of BLOCK_IDS) {
+      const textured = BLOCK_IDS.flatMap((block) => {
         const blockType = Result.getOrThrow(blockTypeOfId(block))
         if (blockType === undefined || blockType === 'air') {
-          continue
+          return []
         }
+        return [{ block, blockType }]
+      })
+      expect(textured.length).toBeGreaterThan(100)
+
+      for (const { block, blockType } of textured) {
         const expected = Result.getOrThrow(tileUvOrigin(TILE_BY_BLOCK_NAME[blockType].side))
         const origin = yield* tileOriginOf('block-break', block)
 
         expect(origin.u, blockType).toBeCloseTo(expected.u, 6)
         expect(origin.v, blockType).toBeCloseTo(expected.v, 6)
         expect(Math.max(...alphasAt(origin)), blockType).toBeGreaterThanOrEqual(PARTICLE_ALPHA_TEST)
-        checked += 1
       }
-
-      expect(checked).toBeGreaterThan(100)
     }),
   )
 
