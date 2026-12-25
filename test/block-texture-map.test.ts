@@ -21,6 +21,7 @@ import { ATLAS_TILE_COUNT, AtlasTileIndexSchema, isTileIndex } from '../src/doma
 import { tileIndexForVariantStage } from '../src/domain/block-texture-variant'
 import type { FaceRole, GeometryQuad } from '../src/domain/meshing-vocabulary'
 import { blockId } from './support/kernel-brands'
+import { PlantTextureStageSchema } from '@nerima-games/mc-meshing'
 import sourceManifest from '../src/assets/block-textures/manifest.json' with { type: 'json' }
 
 const FACE_ROLES: ReadonlyArray<FaceRole> = ['top', 'side', 'bottom']
@@ -235,6 +236,34 @@ describe('block texture manifest mapping', () => {
         ),
         { numRuns: 100, seed: 8 },
       )
+    }),
+  )
+
+  it.effect('resolves a tile for every growth stage the mesher can emit', () =>
+    Effect.sync(() => {
+      const stageCandidates = Array.from({ length: 16 }, (_unused, stage) => stage)
+      const stagesByBlock = BLOCK_TYPES.map((blockType) => ({
+        blockType,
+        stages: stageCandidates.filter((stage) => Schema.is(PlantTextureStageSchema)({ blockType, stage })),
+      })).filter(({ stages }) => stages.length > 0)
+      expect(Object.fromEntries(stagesByBlock.map(({ blockType, stages }) => [blockType, stages.length])))
+        .toStrictEqual({ nether_wart_crop: 4, potato_crop: 8, sapling: 2, wheat_crop: 8 })
+
+      const unresolved = stagesByBlock.flatMap(({ blockType, stages }) =>
+        stages
+          .filter((stage) => Result.isFailure(tileIndexForBlockName(blockType, 'side', { blockType, stage })))
+          .map((stage) => `${blockType}:${stage}`),
+      )
+      expect(unresolved).toStrictEqual([])
+    }),
+  )
+
+  it.effect('draws the four nether wart ages with its three images', () =>
+    Effect.sync(() => {
+      const [sprout, growing, mature] = sourceManifest.variants.nether_wart_crop
+      const tiles = [0, 1, 2, 3].map((stage) =>
+        tileIndexForBlockName('nether_wart_crop', 'side', { blockType: 'nether_wart_crop', stage }))
+      expect(tiles).toStrictEqual([sprout, growing, growing, mature].map((tile) => Result.succeed(tile)))
     }),
   )
 
