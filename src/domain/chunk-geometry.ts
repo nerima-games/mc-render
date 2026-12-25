@@ -345,7 +345,10 @@ export type ChunkGeometryBuffers = {
   readonly fluidDirections: Float32Array
   /** One for falling fluid faces, zero otherwise. */
   readonly fluidFalling: Float32Array
-  /** Two triangles per quad: `(0,1,2)` and `(0,2,3)`. */
+  /**
+   * Two triangles per quad: `(0,1,2)` and `(0,2,3)`. Opaque and cutout geometry
+   * from `syncWorld` has more where `./chunk-seams.ts` added vertices.
+   */
   readonly indices: Uint32Array
   readonly quadCount: number
   readonly vertexCount: number
