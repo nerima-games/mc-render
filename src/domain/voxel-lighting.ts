@@ -103,6 +103,7 @@ import {
 } from './chunk-geometry.js'
 import { LIGHT_LEVEL_MAX, LightLevelCandidate, clampLightLevel } from '@nerima-games/mc-kernel'
 import { Effect } from 'effect'
+import { lightOriginOf } from './light-origin.js'
 
 const SPECIAL_BLOCK_AO = 0
 
@@ -409,7 +410,7 @@ export const lightSampleForGeometryQuad = (quad: GeometryQuad): GeometryLightSam
   }
   return {
     direction: quad.direction,
-    point: lightSamplePoint(quad, faceNormal(quad.direction)),
+    point: lightSamplePoint(lightOriginOf(quad), faceNormal(quad.direction)),
   }
 }
 

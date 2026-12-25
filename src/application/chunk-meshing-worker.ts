@@ -6,9 +6,9 @@ import {
   type MeshConfig,
   type MeshLayers,
   meshChunk,
-  simplifyMesh,
 } from '@nerima-games/mc-meshing'
 import type { WorkerRequest, WorkerResponse } from './worker-pool.js'
+import { simplifyMeshKeepingLight } from '../domain/light-origin.js'
 
 export type ChunkMeshingWorkerPayload = {
   readonly chunk: ChunkView
@@ -164,7 +164,7 @@ export const processChunkMeshingWorkerRequest = (
     id: request.id,
     result: {
       _tag: 'meshed',
-      layers: simplifyMesh(meshed.success, request.payload.lod),
+      layers: simplifyMeshKeepingLight(meshed.success, request.payload.lod),
     },
   }
 }

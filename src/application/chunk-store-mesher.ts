@@ -30,7 +30,6 @@ import {
   type MeshLayers,
   type ChunkNeighbours as MeshingChunkNeighbours,
   meshChunk,
-  simplifyMesh,
 } from '@nerima-games/mc-meshing'
 import {
   type ChunkMesh,
@@ -66,6 +65,7 @@ import type { ChunkRemesh } from '../domain/chunk-mesh-statistics.js'
 import type { WorkerPool } from './worker-pool.js'
 import type { WorldRenderer } from './world-renderer.js'
 import { meshBlockShapes } from '../domain/block-shapes.js'
+import { simplifyMeshKeepingLight } from '../domain/light-origin.js'
 
 /** The kernel registry is the single numeric-id to texture-name authority. */
 export const blockNameFromKernel: BlockNameLookup = (blockId) => {
@@ -388,7 +388,7 @@ const meshWorldgenLayers = (
   config: RenderMeshConfig,
   lod: LodLevel,
 ): Result.Result<MeshLayers, ChunkMesherError> =>
-  Result.map(meshChunk(input.chunk, input.neighbours, config), (meshedLayers) => simplifyMesh(meshedLayers, lod))
+  Result.map(meshChunk(input.chunk, input.neighbours, config), (meshedLayers) => simplifyMeshKeepingLight(meshedLayers, lod))
 
 type MeshingPool = Pick<
   WorkerPool<ChunkMeshingWorkerPayload, ChunkMeshingWorkerResult>,
