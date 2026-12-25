@@ -17,6 +17,7 @@ import { Array as EffectArray, Result, Schema } from 'effect'
 import { type FaceRole, type GeometryQuad } from './meshing-vocabulary.js'
 import { PlantTextureStageSchema } from '@nerima-games/mc-meshing'
 import blockTextureManifest from '../assets/block-textures/manifest.json' with { type: 'json' }
+import { orientedFaceRole } from './block-face-orientation.js'
 import { tileIndexForVariantStage } from './block-texture-variant.js'
 
 const MANIFEST_SCHEMA_VERSION = 1
@@ -687,16 +688,24 @@ export const tileIndexForBlockName = (
 export const tileIndexResolver = (blockNameOf: BlockNameLookup): TileIndexLookup =>
   (blockId, role, ...textureStage) => tileIndexForBlockName(blockNameOf(blockId), role, ...textureStage)
 
-export const quadTileFromResolver = (resolve: TileIndexLookup): QuadTileLookup =>
-  (quad) => {
-    if (Object.hasOwn(quad, 'textureStage') && 'textureStage' in quad) {
-      return resolve(quad.blockId, quad.role, quad.textureStage)
-    }
-    return resolve(quad.blockId, quad.role, MISSING_TEXTURE_STAGE)
+const quadTileForRole = (
+  resolve: TileIndexLookup,
+  quad: GeometryQuad,
+  role: FaceRole,
+): Result.Result<AtlasTileIndex, BlockTextureLookupError> => {
+  if (Object.hasOwn(quad, 'textureStage') && 'textureStage' in quad) {
+    return resolve(quad.blockId, role, quad.textureStage)
   }
+  return resolve(quad.blockId, role, MISSING_TEXTURE_STAGE)
+}
 
-export const quadTileForLookup = (blockNameOf: BlockNameLookup): QuadTileLookup =>
-  quadTileFromResolver(tileIndexResolver(blockNameOf))
+export const quadTileFromResolver = (resolve: TileIndexLookup): QuadTileLookup =>
+  (quad) => quadTileForRole(resolve, quad, quad.role)
+
+export const quadTileForLookup = (blockNameOf: BlockNameLookup): QuadTileLookup => {
+  const resolve = tileIndexResolver(blockNameOf)
+  return (quad) => quadTileForRole(resolve, quad, orientedFaceRole(blockNameOf, quad))
+}
 
 export const referencedTileIndices = (): ReadonlyArray<AtlasTileIndex> =>
   [

@@ -1,5 +1,5 @@
+import type { BlockId, EffectiveBlockStateValues } from '@nerima-games/mc-kernel'
 import type { CrossPlantQuad as MeshingCrossPlantQuad, SpecialBlockQuad } from '@nerima-games/mc-meshing'
-import type { BlockId } from '@nerima-games/mc-kernel'
 
 export type { CrossPlantQuad } from '@nerima-games/mc-meshing'
 
@@ -39,6 +39,7 @@ export type QuadCorners = readonly [QuadVertex, QuadVertex, QuadVertex, QuadVert
 /** The portable opaque or transparent-solid quad representation. */
 export type MeshQuad = {
   readonly blockId: BlockId
+  readonly blockState?: EffectiveBlockStateValues
   readonly direction: FaceDirection
   readonly role: FaceRole
   readonly lx: number
