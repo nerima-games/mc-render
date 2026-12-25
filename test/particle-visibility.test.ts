@@ -58,6 +58,9 @@ describe('particles sample texels the shader keeps', () => {
   it.effect.each(PARTICLE_KINDS)('%s', (kind) =>
     Effect.gen(function* () {
       const slot = readSlot(yield* poolWith(kind), 0)
+      if (slot === undefined) {
+        throw new Error('the spawned particle has no active slot')
+      }
 
       expect(lowestAlpha(slot.uvU, slot.uvV)).toBeGreaterThanOrEqual(PARTICLE_ALPHA_TEST)
     }),
