@@ -1,7 +1,6 @@
 import { describe, expect, it } from '@effect/vitest'
 import { BlockAxis, BlockId, LocalAxis, RenderDistanceChunks } from '@nerima-games/mc-kernel'
-import type { Chunk, LightReading } from '@nerima-games/mc-worldgen'
-import { CHUNK_HEIGHT } from '@nerima-games/mc-worldgen'
+import { CHUNK_HEIGHT, type Chunk, type LightReading } from '@nerima-games/mc-worldgen'
 import { CHUNK_SIZE, blockIndex } from '@nerima-games/mc-meshing'
 import { emptyBlocks, setBlockAt } from '@nerima-games/mc-worldgen/testing'
 import { Effect, Schema } from 'effect'
