@@ -19,6 +19,8 @@ import {
   makeParticlePool,
   spawnParticle,
 } from '../domain/particle-pool.js'
+import { TILE_BY_BLOCK_NAME } from '../domain/block-texture-map.js'
+import { tileUvOrigin } from '../domain/texture-atlas.js'
 
 /** Supported host-triggered presentation effects. */
 export const PARTICLE_KINDS = [
@@ -36,6 +38,9 @@ export type ParticleKind = (typeof PARTICLE_KINDS)[number]
 const PARTICLE_REQUEST_REJECTED = 0
 const PARTICLE_REQUEST_ACCEPTED = 1
 const PARTICLE_LOOP_STEP = 1
+
+/** An opaque, near-white tile: each kind's tint decides the colour a particle shows. */
+const PARTICLE_TILE_ORIGIN = Result.getOrThrow(tileUvOrigin(TILE_BY_BLOCK_NAME.calcite.top))
 
 const isParticleWorldPosition = (position: WorldPosition): boolean =>
   Math.max(Math.abs(position.x), Math.abs(position.y), Math.abs(position.z)) <= MAX_PARTICLE_WORLD_COORDINATE
@@ -280,8 +285,8 @@ const particleSpawnSpecFor = (
     positionY: position.y,
     positionZ: position.z,
     tint: request.color ?? defaults.color,
-    uvU: 0,
-    uvV: 0,
+    uvU: PARTICLE_TILE_ORIGIN.u,
+    uvV: PARTICLE_TILE_ORIGIN.v,
     velocity,
   }
 }
