@@ -1,11 +1,14 @@
 import { describe, expect, it } from '@effect/vitest'
+import { DeltaTimeSecs } from '@nerima-games/mc-kernel'
 import { Effect } from 'effect'
+import * as FastCheck from 'fast-check'
 import {
   ADAPTIVE_QUALITY_POLICY,
   advanceAdaptiveQuality,
   createAdaptiveQualityState,
+  recordAdaptiveFrameTime,
 } from '../src/domain/adaptive-quality'
-import { stepQualityPreset } from '../src/domain/post-processing'
+import { type QualityPreset, stepQualityPreset } from '../src/domain/post-processing'
 
 describe('adaptive quality preset steps', () => {
   it.effect('moves exactly one step and stays within the preset range', () =>
@@ -138,6 +141,115 @@ describe('frame-rate adaptive quality', () => {
         expect(result.change).toBe('none')
         expect(result.state).toStrictEqual(createAdaptiveQualityState())
       }
+    }),
+  )
+})
+
+type Played = { readonly preset: QualityPreset; readonly changes: ReadonlyArray<string> }
+
+const AVERAGED_FRAMES = 10
+
+const averageFps = (recent: ReadonlyArray<number>): number => {
+  if (recent.length < AVERAGED_FRAMES) {
+    return Number.NaN
+  }
+  return AVERAGED_FRAMES / recent.reduce((total, each) => total + each, 0)
+}
+
+/** Plays frame times the way the host does: a ten-frame average, unknown until ten frames exist. */
+const play = (start: QualityPreset, frames: ReadonlyArray<number>, recorded: boolean): Played => {
+  let state = createAdaptiveQualityState()
+  let preset = start
+  const changes: Array<string> = []
+  for (const [index, secs] of frames.entries()) {
+    const fps = averageFps(frames.slice(Math.max(0, index + 1 - AVERAGED_FRAMES), index + 1))
+    if (recorded) {
+      state = recordAdaptiveFrameTime(state, DeltaTimeSecs(secs))
+    }
+    const { change, preset: nextPreset, state: nextState } = advanceAdaptiveQuality(state, preset, fps)
+    if (change !== 'none') {
+      changes.push(`${String(index + 1)} ${change} ${nextPreset}`)
+    }
+    state = nextState
+    preset = nextPreset
+  }
+  return { preset, changes }
+}
+
+const repeated = (count: number, secs: number): ReadonlyArray<number> => Array.from({ length: count }, () => secs)
+
+describe('adaptive quality on elapsed slow time', () => {
+  it.effect('lowers the preset when slow frames reach two seconds, not just before', () =>
+    Effect.sync(() => {
+      expect(play('high', [0.5, 0.5, 0.5, 0.49], true).changes).toStrictEqual([])
+      expect(play('high', [0.5, 0.5, 0.5, 0.5], true).changes).toStrictEqual(['4 downgrade medium'])
+    }),
+  )
+
+  it.effect('counts at most half a second per frame, so one stall changes nothing', () =>
+    Effect.sync(() => {
+      expect(play('high', [30, ...repeated(9, 0.016)], true).changes).toStrictEqual([])
+      expect(play('high', repeated(3, 30), true).changes).toStrictEqual([])
+      expect(play('high', repeated(4, 30), true).changes).toStrictEqual(['4 downgrade medium'])
+    }),
+  )
+
+  it.effect('starts the sum again after a frame at 50 FPS, but not after a slightly slower one', () =>
+    Effect.sync(() => {
+      expect(play('high', [0.5, 0.5, 0.5, 0.02, 0.5, 0.5, 0.5], true).changes).toStrictEqual([])
+      expect(play('high', [0.5, 0.5, 0.5, 0.021, 0.5], true).changes).toStrictEqual(['5 downgrade medium'])
+    }),
+  )
+
+  it.effect('lowers a slow machine after 4 frames instead of 29', () =>
+    Effect.sync(() => {
+      const slow = repeated(29, 0.6)
+      expect(play('high', slow, false).changes).toStrictEqual(['29 downgrade medium'])
+      expect(play('high', slow, true).changes[0]).toBe('4 downgrade medium')
+    }),
+  )
+
+  it.effect('waits out the cooldown before a second step', () =>
+    Effect.sync(() => {
+      expect(play('high', repeated(28, 0.6), true).changes).toStrictEqual(['4 downgrade medium', '28 downgrade low'])
+    }),
+  )
+
+  it.effect('never goes below the lowest preset', () =>
+    Effect.sync(() => {
+      expect(play('low', repeated(60, 0.6), true)).toStrictEqual({ preset: 'low', changes: [] })
+    }),
+  )
+
+  it.effect('lets whichever limit comes first decide', () =>
+    Effect.sync(() => {
+      const after = (count: number, secs: number) => {
+        let state = createAdaptiveQualityState()
+        for (let frame = 1; frame <= count; frame += 1) {
+          state = recordAdaptiveFrameTime(state, DeltaTimeSecs(secs))
+          const { change, state: nextState } = advanceAdaptiveQuality(state, 'high', 1 / secs)
+          if (change !== 'none') {
+            return frame
+          }
+          state = nextState
+        }
+        return undefined
+      }
+      expect(after(40, 0.125)).toBe(16)
+      expect(after(40, 0.09)).toBe(ADAPTIVE_QUALITY_POLICY.sustainedFrames)
+    }),
+  )
+
+  it.effect('changes nothing for a machine whose frames all take at most 1/15 s', () =>
+    Effect.sync(() => {
+      const preset = FastCheck.constantFrom<QualityPreset>('low', 'medium', 'high', 'ultra')
+      const frames = FastCheck.array(
+        FastCheck.tuple(FastCheck.integer({ min: 1, max: 60 }), FastCheck.double({ min: 0.001, max: 1 / 15, noNaN: true })),
+        { minLength: 1, maxLength: 6 },
+      ).map((runs) => runs.flatMap(([count, secs]) => repeated(count, secs)))
+      FastCheck.assert(FastCheck.property(preset, frames, (start, played) => {
+        expect(play(start, played, true)).toStrictEqual(play(start, played, false))
+      }), { numRuns: 500 })
     }),
   )
 })

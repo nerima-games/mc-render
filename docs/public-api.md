@@ -142,6 +142,8 @@ refresh the active pass uniforms for the next draw (`src/browser.ts:1001,1927-19
 参照描画、`readPixels`、SSIM、GPU 時間の計測はしない。
 
 `advanceAdaptiveQuality` はプリセットを 1 段ずつ上げ下げする純粋関数で、切り替えは getter の返り値を差し替えて反映する。
+毎フレーム、先に `recordAdaptiveFrameTime(state, frameSecs)` を呼ぶと、遅いフレーム（50 FPS 未満）が続いて合計 2 秒に達したときにも 1 段下がる。
+1 フレームの加算は 0.5 秒までなので、1 回の停止では下がらない。呼ばなければ、下がる条件は 20 フレームの連続だけである。
 
 ### 1.4.2 ヒット演出（`domain/hit-feedback`、`createTracerRenderer`）
 
