@@ -1224,6 +1224,9 @@ const renderBucket = (pixels: Uint8Array, item: string): void => {
   if (item.includes('lava')) {
     drawRect(pixels, 6, 9, 4, 3, COLORS.red)
   }
+  if (item.includes('milk')) {
+    drawRect(pixels, 6, 9, 4, 3, COLORS.white)
+  }
 }
 
 const renderOre = (pixels: Uint8Array, item: string, color: Rgba): void => {
