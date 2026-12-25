@@ -1,5 +1,13 @@
 # @nerima-games/mc-render
 
+## 0.22.1
+
+### Patch Changes
+
+- Close the seams between merged terrain faces, where dots of sky showed through.
+
+  Chunks at full detail get more vertices and indices for it. Simplified chunks and non-cube shapes such as stairs keep their seams.
+
 ## 0.22.0
 
 ### Minor Changes
