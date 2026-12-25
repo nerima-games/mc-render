@@ -5,7 +5,15 @@ import { Result } from 'effect'
 
 type VariantLookupContext = Pick<BlockTextureLookupError, 'blockName' | 'role'>
 
-const NETHER_WART_VARIANT_BY_AGE = [0, 1, 1, 2] as const
+const NETHER_WART_SPROUT_VARIANT = 0
+const NETHER_WART_GROWING_VARIANT = 1
+const NETHER_WART_MATURE_VARIANT = 2
+const NETHER_WART_VARIANT_BY_AGE = [
+  NETHER_WART_SPROUT_VARIANT,
+  NETHER_WART_GROWING_VARIANT,
+  NETHER_WART_GROWING_VARIANT,
+  NETHER_WART_MATURE_VARIANT,
+] as const
 
 const variantIndexOf = (textureStage: PlantTextureStage): number => {
   if (textureStage.blockType === 'nether_wart_crop') {
