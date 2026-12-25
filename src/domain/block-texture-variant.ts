@@ -5,12 +5,21 @@ import { Result } from 'effect'
 
 type VariantLookupContext = Pick<BlockTextureLookupError, 'blockName' | 'role'>
 
+const NETHER_WART_VARIANT_BY_AGE = [0, 1, 1, 2] as const
+
+const variantIndexOf = (textureStage: PlantTextureStage): number => {
+  if (textureStage.blockType === 'nether_wart_crop') {
+    return NETHER_WART_VARIANT_BY_AGE[textureStage.stage]
+  }
+  return textureStage.stage
+}
+
 export const tileIndexForVariantStage = (
   variants: ReadonlyArray<AtlasTileIndex>,
   textureStage: PlantTextureStage,
   context: VariantLookupContext,
 ): Result.Result<AtlasTileIndex, BlockTextureLookupError> => {
-  const variant = variants[textureStage.stage]
+  const variant = variants[variantIndexOf(textureStage)]
   if (variant === undefined) {
     return Result.fail({
       _tag: 'BlockTextureLookupError',
