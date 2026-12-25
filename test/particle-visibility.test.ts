@@ -1,7 +1,14 @@
 import { beforeAll, describe, expect, it } from '@effect/vitest'
-import { Effect, Schema } from 'effect'
+import { Effect, Option, Result, Schema } from 'effect'
 import * as THREE from 'three'
-import { WorldPositionSchema } from '@nerima-games/mc-kernel'
+import {
+  BLOCK_IDS,
+  type BlockId,
+  BlockIdSchema,
+  WorldPositionSchema,
+  blockIdOf,
+  blockTypeOfId,
+} from '@nerima-games/mc-kernel'
 import { ATLAS_LAYOUT, loadAndGenerateBlockTextures } from '../scripts/generate-block-textures'
 import {
   PARTICLE_KINDS,
@@ -10,7 +17,9 @@ import {
   type ParticleKind,
 } from '../src/application/particle-service'
 import { makeParticleSystem } from '../src/application/particle-system'
+import { TILE_BY_BLOCK_NAME } from '../src/domain/block-texture-map'
 import { makeParticlePool, PARTICLE_ALPHA_TEST, PARTICLE_UV_SPAN, readSlot } from '../src/domain/particle-pool'
+import { tileUvOrigin } from '../src/domain/texture-atlas'
 
 const surface = {
   ...THREE,
@@ -18,16 +27,25 @@ const surface = {
 }
 const position = Schema.decodeUnknownSync(WorldPositionSchema)({ dimension: 'overworld', x: 100, y: 64, z: -50 })
 
-const poolWith = (kind: ParticleKind) =>
+const poolWith = (kind: ParticleKind, block?: BlockId) =>
   Effect.gen(function* () {
     const pool = yield* Effect.fromResult(makeParticlePool({ capacity: 16 }))
     yield* Effect.gen(function* () {
       const service = yield* ParticleService
-      expect(yield* service.spawn({ kind, position })).toBe(1)
+      expect(yield* service.spawn({ block, kind, position })).toBe(1)
     }).pipe(Effect.provide(ParticleServiceForPool(pool, {
       renderContext: () => ({ dimension: 'overworld', entities: [] }),
     })))
     return pool
+  })
+
+const tileOriginOf = (kind: ParticleKind, block?: BlockId) =>
+  Effect.gen(function* () {
+    const slot = readSlot(yield* poolWith(kind, block), 0)
+    if (slot === undefined) {
+      throw new Error('the spawned particle has no active slot')
+    }
+    return { u: slot.uvU, v: slot.uvV }
   })
 
 describe('particles sample texels the shader keeps', () => {
@@ -40,29 +58,56 @@ describe('particles sample texels the shader keeps', () => {
     }
   })
 
-  // The shader discards every texel below the alpha test, so a transparent tile draws nothing at all.
-  const lowestAlpha = (uvU: number, uvV: number): number => {
+  const alphasAt = ({ u, v }: Readonly<{ u: number; v: number }>): ReadonlyArray<number> => {
     if (atlas === undefined) {
       throw new Error('the block texture atlas was not generated')
     }
     const { height, width } = ATLAS_LAYOUT
-    let lowest = 1
-    for (let y = Math.floor((1 - uvV - PARTICLE_UV_SPAN) * height); y < Math.ceil((1 - uvV) * height); y += 1) {
-      for (let x = Math.floor(uvU * width); x < Math.ceil((uvU + PARTICLE_UV_SPAN) * width); x += 1) {
-        lowest = Math.min(lowest, (atlas[(y * width + x) * 4 + 3] ?? 0) / 255)
+    const alphas: Array<number> = []
+    for (let y = Math.floor((1 - v - PARTICLE_UV_SPAN) * height); y < Math.ceil((1 - v) * height); y += 1) {
+      for (let x = Math.floor(u * width); x < Math.ceil((u + PARTICLE_UV_SPAN) * width); x += 1) {
+        alphas.push((atlas[(y * width + x) * 4 + 3] ?? 0) / 255)
       }
     }
-    return lowest
+    return alphas
   }
 
+  // The shader discards every texel below the alpha test, so a transparent tile draws nothing at all.
   it.effect.each(PARTICLE_KINDS)('%s', (kind) =>
     Effect.gen(function* () {
-      const slot = readSlot(yield* poolWith(kind), 0)
-      if (slot === undefined) {
-        throw new Error('the spawned particle has no active slot')
+      expect(Math.min(...alphasAt(yield* tileOriginOf(kind)))).toBeGreaterThanOrEqual(PARTICLE_ALPHA_TEST)
+    }),
+  )
+
+  it.effect('every registered block shows its own side texture', () =>
+    Effect.gen(function* () {
+      let checked = 0
+      for (const block of BLOCK_IDS) {
+        const blockType = Result.getOrThrow(blockTypeOfId(block))
+        if (blockType === undefined || blockType === 'air') {
+          continue
+        }
+        const expected = Result.getOrThrow(tileUvOrigin(TILE_BY_BLOCK_NAME[blockType].side))
+        const origin = yield* tileOriginOf('block-break', block)
+
+        expect(origin.u, blockType).toBeCloseTo(expected.u, 6)
+        expect(origin.v, blockType).toBeCloseTo(expected.v, 6)
+        expect(Math.max(...alphasAt(origin)), blockType).toBeGreaterThanOrEqual(PARTICLE_ALPHA_TEST)
+        checked += 1
       }
 
-      expect(lowestAlpha(slot.uvU, slot.uvV)).toBeGreaterThanOrEqual(PARTICLE_ALPHA_TEST)
+      expect(checked).toBeGreaterThan(100)
+    }),
+  )
+
+  it.effect('air and unregistered ids keep the plain tile', () =>
+    Effect.gen(function* () {
+      const plain = yield* tileOriginOf('block-break')
+      const air = Option.getOrThrow(blockIdOf('air'))
+      const unregistered = Schema.decodeUnknownSync(BlockIdSchema)(65_535)
+
+      expect(yield* tileOriginOf('block-break', air)).toStrictEqual(plain)
+      expect(yield* tileOriginOf('block-break', unregistered)).toStrictEqual(plain)
     }),
   )
 })

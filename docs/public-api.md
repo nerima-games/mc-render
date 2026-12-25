@@ -155,7 +155,7 @@ tracer を渡して描く。
 
 `ParticleService` accepts requests with dimension-aware world positions through
 `spawn(request): Effect.Effect<0 | 1, ParticlePoolInputError>`. It validates the
-kind, world position, optional RGB color, lifetime, direction,
+kind, world position, optional block, optional RGB color, lifetime, direction,
 and followed entity with `ParticleRequestSchema` and the decode option
 `onExcessProperty: 'error'`. Color channels must be finite values in `[0, 1]`,
 and lifetime must be finite and positive. Invalid requests fail with
@@ -173,6 +173,10 @@ request. A followed particle tracks the entity each frame. A frame from another
 dimension hides the particle while retaining its follow target. If the entity
 disappears from a matching-dimension frame, the particle detaches at its last
 position and continues for its remaining lifetime.
+
+`block`, when supplied, is a kernel `BlockId`, and the particles show the side
+texture of that block, multiplied by the tint. Without it, or for air and
+unregistered ids, they show a plain pale tile.
 
 `direction`, when supplied, is multiplied by the kind's base speed without
 normalization. Without it, particles keep the pool's randomized burst velocity.
@@ -337,12 +341,12 @@ unrecognized runtime tag that needs handling when the kernel vocabulary grows.
 | Kernel event tag | ParticleRequest mapping |
 | --- | --- |
 | `EntityDamaged` | `entity-hit` at the event position, following the damaged entity |
-| `BlockBroken` | `block-break` at the block center |
+| `BlockBroken` | `block-break` at the block center, with the broken block's texture |
 | `Explosion` | `explosion` at the event position; creeper uses green tint and TNT uses red tint |
 | `LevelUp` | `level-up` at the captured entity position, following the entity |
 | `AchievementUnlocked` | No particle; achievement feedback belongs to the UI notification surface |
 | `BlockPlaced` | Cyan-tinted `level-up` at the block center |
-| `BlockChangedByWorld` | `block-break` at the block center |
+| `BlockChangedByWorld` | `fire` at the block center when the cause is fire, otherwise `block-break`; the event does not name the block, so the plain tile is used |
 | `EntityDied` | `entity-hit` at the captured death position |
 | `EntityHealed` | `level-up` at the resolved entity position |
 | `EntitySpawned` | `level-up` at the captured spawn position, following the entity |

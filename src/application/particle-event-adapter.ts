@@ -28,7 +28,7 @@ export type UnhandledParticleEvent = Readonly<{
 
 export type ParticleEventResult = ParticleRequest | UnhandledParticleEvent | undefined
 
-type RequestOptions = Pick<ParticleRequest, 'color' | 'direction' | 'followEntity'>
+type RequestOptions = Pick<ParticleRequest, 'block' | 'color' | 'direction' | 'followEntity'>
 
 const BLOCK_CENTER_OFFSET = 0.5
 type NotHandled = Readonly<{ readonly _tag: 'NotHandled' }>
@@ -128,7 +128,7 @@ const particleRequestForExplosion: ParticleEventMapper = (event) => {
 const particleRequestForBlockEvent: ParticleEventMapper = (event) => {
   switch (event._tag) {
     case 'BlockBroken':
-      return requestAt('block-break', blockCenter(event.address))
+      return requestAt('block-break', blockCenter(event.address), { block: event.block })
     case 'BlockPlaced':
       return requestAt('level-up', blockCenter(event.address), { color: placementColor })
     case 'BlockChangedByWorld':

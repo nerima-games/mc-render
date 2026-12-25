@@ -241,6 +241,14 @@ describe('ParticleRequestSchema', () => {
 
       FastCheck.assert(
         FastCheck.property(
+          FastCheck.constantFrom<unknown>(-1, 1.5, 65_536, Number.NaN, 'stone', null),
+          (block) => Result.isFailure(decode({ block, kind: 'block-break', position: validPosition })),
+        ),
+        FAST_CHECK_OPTIONS,
+      )
+
+      FastCheck.assert(
+        FastCheck.property(
           FastCheck.constantFrom<unknown>(0, -1, Number.NaN, Number.POSITIVE_INFINITY, '0.2'),
           (lifetimeSeconds) => Result.isFailure(decode({
             kind: 'block-break',
