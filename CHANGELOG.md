@@ -1,5 +1,13 @@
 # @nerima-games/mc-render
 
+## 0.20.1
+
+### Patch Changes
+
+- Simplified terrain (LOD 1 and 2) keeps its light. Each quad now samples light at the corner it had before simplification. The snapped corner could lie inside higher ground, which drew sunlit distant faces at 45% brightness.
+
+- Fully grown nether wart no longer fails its chunk. The four ages now use the three existing images: ages 1 and 2 share the middle one, and age 3 uses the last.
+
 ## 0.20.0
 
 ### Minor Changes
