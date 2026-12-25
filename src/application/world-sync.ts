@@ -53,6 +53,7 @@ import { CHUNK_SIZE, meshChunk } from '@nerima-games/mc-meshing'
 import { type ChunkGeometryUpdate, type ChunkKey, type WorldRenderer } from './world-renderer.js'
 import { type ChunkMeshInfo, type ChunkMeshStatistics, chunkMeshStatistics } from '../domain/chunk-mesh-statistics.js'
 import { Effect, Ref, Result, Schema, Semaphore } from 'effect'
+import { KEEP_SEAMS, type SeamCloser, seamCloserFor } from '../domain/chunk-seams.js'
 import { type LightQueueUnderflowError, chunkKeyOf as worldgenChunkKeyOf } from '@nerima-games/mc-worldgen'
 import type { ChunkMeshingWorkerFailure } from './chunk-meshing-worker.js'
 import type { ChunkUploadSnapshot } from './chunk-upload-observation.js'
@@ -211,6 +212,7 @@ const buildChunkLayerGeometryBuffers = ({
   crossPlants,
   specialBlocks,
   renderLayers,
+  sealed,
   tile,
   transparentFluids,
   waterFluids,
@@ -221,6 +223,7 @@ const buildChunkLayerGeometryBuffers = ({
   readonly crossPlants: ReadonlyArray<CrossPlantQuad>
   readonly specialBlocks: ReadonlyArray<SpecialBlockQuad>
   readonly renderLayers: NonNullable<ChunkMesh['renderLayers']>
+  readonly sealed: SeamCloser
   readonly tile: QuadTile | undefined
   readonly transparentFluids: ReadonlyArray<FluidQuad>
   readonly waterFluids: ReadonlyArray<FluidQuad>
@@ -228,11 +231,11 @@ const buildChunkLayerGeometryBuffers = ({
   const [originX, originZ] = chunkOrigin(chunk)
   return {
     buffers: combineChunkGeometry(
-      buildChunkGeometry(renderLayers.opaque, originX, originZ, color, tile),
+      sealed(renderLayers.opaque, buildChunkGeometry(renderLayers.opaque, originX, originZ, color, tile)),
       buildBlockShapeGeometry([...blockShapes, ...specialBlocks], originX, originZ, color, tile),
     ),
     cutoutBuffers: combineChunkGeometry(
-      buildChunkGeometry(renderLayers.cutout, originX, originZ, color, tile),
+      sealed(renderLayers.cutout, buildChunkGeometry(renderLayers.cutout, originX, originZ, color, tile)),
       buildCrossPlantGeometry(crossPlants, originX, originZ, color, tile),
     ),
     transparentSolidBuffers: combineChunkGeometry(
@@ -253,6 +256,7 @@ const buildChunkLayerGeometryBuffersWithLookup = ({
   crossPlants,
   specialBlocks,
   renderLayers,
+  sealed,
   tileLookup,
   transparentFluids,
   waterFluids,
@@ -263,6 +267,7 @@ const buildChunkLayerGeometryBuffersWithLookup = ({
   readonly crossPlants: ReadonlyArray<CrossPlantQuad>
   readonly specialBlocks: ReadonlyArray<SpecialBlockQuad>
   readonly renderLayers: NonNullable<ChunkMesh['renderLayers']>
+  readonly sealed: SeamCloser
   readonly tileLookup: QuadTileLookup
   readonly transparentFluids: ReadonlyArray<FluidQuad>
   readonly waterFluids: ReadonlyArray<FluidQuad>
@@ -284,8 +289,8 @@ const buildChunkLayerGeometryBuffersWithLookup = ({
       waterFluids: buildFluidGeometry(waterFluids, originX, originZ, color, { resolve: tileLookup }),
     }),
     ({ blockShapes: shapes, crossPlants: plants, cutout, opaque, transparent, transparentFluids: transparentFluidGeometry, water, waterFluids: waterFluidGeometry }) => ({
-      buffers: combineChunkGeometry(opaque, shapes),
-      cutoutBuffers: combineChunkGeometry(cutout, plants),
+      buffers: combineChunkGeometry(sealed(renderLayers.opaque, opaque), shapes),
+      cutoutBuffers: combineChunkGeometry(sealed(renderLayers.cutout, cutout), plants),
       transparentSolidBuffers: combineChunkGeometry(transparent, transparentFluidGeometry),
       waterBuffers: combineChunkGeometry(water, waterFluidGeometry),
     }),
@@ -554,13 +559,32 @@ const geometryInputForMesh = (
     specialBlocks: optionalChunkMeshCollection(mesh, 'specialBlocks'),
   })
 
+const FULL_DETAIL_LOD = 0
+
+/**
+ * Simplified chunks keep their seams: the added vertices would outweigh what
+ * simplifying saved. Blended layers do too, because the renderer sorts them in
+ * fixed runs of six indices per face.
+ */
+const seamCloserForMesh = (
+  { cutout, opaque, transparentSolid }: ChunkMeshGeometryInput['renderLayers'],
+  chunk: ChunkRef,
+  { lod }: ChunkMeshInfo,
+): SeamCloser => {
+  if (lod !== FULL_DETAIL_LOD) {
+    return KEEP_SEAMS
+  }
+  return seamCloserFor([opaque, cutout, transparentSolid], ...chunkOrigin(chunk))
+}
+
 const buildLayerGeometryForMesh = (
   geometryInput: ChunkMeshGeometryInput,
-  chunk: ChunkRef,
+  { chunk, info }: { readonly chunk: ChunkRef; readonly info: ChunkMeshInfo },
   color: QuadColor | undefined,
   fluidLayers: ReturnType<typeof splitFluidsByKind>,
   options: SyncOptions,
 ): ReturnType<typeof buildChunkLayerGeometryBuffersWithLookup> => {
+  const sealed = seamCloserForMesh(geometryInput.renderLayers, chunk, info)
   if (options.tileLookup === undefined) {
     return Result.succeed(buildChunkLayerGeometryBuffers({
       blockShapes: geometryInput.blockShapes,
@@ -568,6 +592,7 @@ const buildLayerGeometryForMesh = (
       color,
       crossPlants: geometryInput.crossPlants,
       renderLayers: geometryInput.renderLayers,
+      sealed,
       specialBlocks: geometryInput.specialBlocks,
       tile: options.tile,
       transparentFluids: fluidLayers.transparent,
@@ -580,6 +605,7 @@ const buildLayerGeometryForMesh = (
     color,
     crossPlants: geometryInput.crossPlants,
     renderLayers: geometryInput.renderLayers,
+    sealed,
     specialBlocks: geometryInput.specialBlocks,
     tileLookup: options.tileLookup,
     transparentFluids: fluidLayers.transparent,
@@ -606,6 +632,7 @@ const meshChangedChunk = (
       return undefined
     }
     const geometryInput = yield* Effect.fromResult(geometryInputForMesh(mesh))
+    const info = mesh.info ?? UNDESCRIBED_MESH
     const fluidLayers = splitFluidsByKind(geometryInput.fluids)
     const color = yield* resolveChunkColor(
       options,
@@ -613,9 +640,9 @@ const meshChangedChunk = (
       colorQuadsForMesh(mesh, geometryInput.blockShapes, geometryInput.crossPlants, geometryInput.specialBlocks),
     )
     return {
-      statistics: chunkMeshStatistics({ ...geometryInput, fluids: fluidLayers, info: mesh.info ?? UNDESCRIBED_MESH }),
+      statistics: chunkMeshStatistics({ ...geometryInput, fluids: fluidLayers, info }),
       update: {
-        ...(yield* Effect.fromResult(buildLayerGeometryForMesh(geometryInput, chunk, color, fluidLayers, options))),
+        ...(yield* Effect.fromResult(buildLayerGeometryForMesh(geometryInput, { chunk, info }, color, fluidLayers, options))),
         key: chunkKeyOf(chunk),
       },
     }
