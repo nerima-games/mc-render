@@ -574,7 +574,7 @@ const seamCloserForMesh = (
   if (lod !== FULL_DETAIL_LOD) {
     return KEEP_SEAMS
   }
-  return seamCloserFor([opaque, cutout, transparentSolid], ...chunkOrigin(chunk))
+  return seamCloserFor([opaque, cutout, transparentSolid], chunk)
 }
 
 const buildLayerGeometryForMesh = (

@@ -21,6 +21,7 @@ import {
   quadCorners,
   quadUvExtent,
 } from './chunk-geometry.js'
+import type { ChunkCoord } from '@nerima-games/mc-kernel'
 
 type Pair = readonly [number, number]
 /** An edge of a quad: where its texture coordinates start, and how they change per block. */
@@ -222,9 +223,8 @@ export const KEEP_SEAMS: SeamCloser = (_quads, geometry) => geometry
 /** `layers` are all the cube quads of the chunk: a corner in one layer can lie on an edge in another. */
 export const seamCloserFor = (
   layers: ReadonlyArray<ReadonlyArray<MeshQuad>>,
-  originX: number,
-  originZ: number,
+  { cx, cz }: ChunkCoord,
 ): SeamCloser => {
-  const marks = markCorners(layers)
-  return (quads, geometry) => closeSeams(geometry, quads, { marks, origin: [originX, originZ] })
+  const context = { marks: markCorners(layers), origin: [cx * CHUNK_SIZE, cz * CHUNK_SIZE] } as const
+  return (quads, geometry) => closeSeams(geometry, quads, context)
 }
