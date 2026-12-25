@@ -215,6 +215,18 @@ describe('particleRequestForDomainEvent', () => {
     })
   }
 
+  it('names the broken block only for events that carry it', () => {
+    const requestFor = (name: string) =>
+      expectParticleRequest(particleRequestForDomainEvent(
+        event(mappedEvents.find((mapped) => mapped.name === name)?.value),
+        entityContext,
+      ))
+
+    expect(requestFor('block break').block).toBe(1)
+    expect(requestFor('weather-driven block change')).not.toHaveProperty('block')
+    expect(requestFor('item dropped')).not.toHaveProperty('block')
+  })
+
   it('uses distinct colors for creeper and TNT explosions', () => {
     const creeper = expectParticleRequest(particleRequestForDomainEvent(event(mappedEvents[2]?.value), entityContext))
     const tnt = expectParticleRequest(particleRequestForDomainEvent(event(mappedEvents[3]?.value), entityContext))

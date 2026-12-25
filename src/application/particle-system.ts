@@ -258,6 +258,8 @@ export const makeParticleSystem = <
     })
 
     const mesh = new three.Mesh(geometry, material)
+    // The bounds come from the shared quad at the world origin, not from where the instances are.
+    mesh.frustumCulled = false
     const drawn = yield* Ref.make(INITIAL_DRAWN_INSTANCES)
 
     return {

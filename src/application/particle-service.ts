@@ -1,10 +1,13 @@
-import { Brand, Context, Effect, Layer, Result, Schema } from 'effect'
 import {
+  type BlockId,
+  BlockIdSchema,
   type EntityId,
   EntityIdSchema,
   type WorldPosition,
   WorldPositionSchema,
+  blockTypeOfId,
 } from '@nerima-games/mc-kernel'
+import { Brand, Context, Effect, Layer, Result, Schema } from 'effect'
 import {
   MAX_PARTICLE_LIFETIME_SECS,
   MAX_PARTICLE_SPEED_M_PER_SECOND,
@@ -19,6 +22,8 @@ import {
   makeParticlePool,
   spawnParticle,
 } from '../domain/particle-pool.js'
+import { type UvOrigin, tileUvOrigin } from '../domain/texture-atlas.js'
+import { TILE_BY_BLOCK_NAME } from '../domain/block-texture-map.js'
 
 /** Supported host-triggered presentation effects. */
 export const PARTICLE_KINDS = [
@@ -36,6 +41,21 @@ export type ParticleKind = (typeof PARTICLE_KINDS)[number]
 const PARTICLE_REQUEST_REJECTED = 0
 const PARTICLE_REQUEST_ACCEPTED = 1
 const PARTICLE_LOOP_STEP = 1
+
+/** An opaque, near-white tile: each kind's tint decides the colour a particle shows. */
+const PLAIN_TILE_ORIGIN = Result.getOrThrow(tileUvOrigin(TILE_BY_BLOCK_NAME.calcite.top))
+
+/** The plain tile also stands in for air, whose tile is fully transparent, and for unregistered ids. */
+const tileOriginFor = (block: BlockId | undefined): UvOrigin => {
+  if (block === undefined) {
+    return PLAIN_TILE_ORIGIN
+  }
+  const blockType = Result.getOrThrow(blockTypeOfId(block))
+  if (blockType === undefined || blockType === 'air') {
+    return PLAIN_TILE_ORIGIN
+  }
+  return Result.getOrThrow(tileUvOrigin(TILE_BY_BLOCK_NAME[blockType].side))
+}
 
 const isParticleWorldPosition = (position: WorldPosition): boolean =>
   Math.max(Math.abs(position.x), Math.abs(position.y), Math.abs(position.z)) <= MAX_PARTICLE_WORLD_COORDINATE
@@ -93,6 +113,8 @@ export const ParticleLifetimeSecondsSchema: Schema.Codec<ParticleLifetimeSeconds
 export type ParticleRequest = Readonly<{
   readonly kind: ParticleKind
   readonly position: WorldPosition
+  /** The block whose texture the particles show; without it they use a plain pale tile. */
+  readonly block?: BlockId | undefined
   readonly color?: ParticleColor | undefined
   readonly lifetimeSeconds?: ParticleLifetimeSeconds | undefined
   readonly direction?: ParticleDirection | undefined
@@ -102,6 +124,7 @@ export type ParticleRequest = Readonly<{
 type ParticleRequestEncoded = Readonly<{
   readonly kind: ParticleKind
   readonly position: Schema.Codec.Encoded<typeof WorldPositionSchema>
+  readonly block?: Schema.Codec.Encoded<typeof BlockIdSchema> | undefined
   readonly color?: Schema.Codec.Encoded<typeof ParticleColorSchema> | undefined
   readonly lifetimeSeconds?: Schema.Codec.Encoded<typeof ParticleLifetimeSecondsSchema> | undefined
   readonly direction?: Schema.Codec.Encoded<typeof ParticleDirectionSchema> | undefined
@@ -206,6 +229,7 @@ const isParticleRequestParticleSafe = (request: ParticleRequest): boolean => {
 }
 
 export const ParticleRequestSchema: Schema.Codec<ParticleRequest, ParticleRequestEncoded> = Schema.Struct({
+  block: Schema.optional(BlockIdSchema),
   color: Schema.optional(ParticleColorSchema),
   direction: Schema.optional(ParticleDirectionSchema),
   followEntity: Schema.optional(EntityIdSchema),
@@ -271,6 +295,7 @@ const particleSpawnSpecFor = (
   follow: ParticleSpawnSpecEncoded['follow'],
 ): ParticleSpawnSpecEncoded => {
   const { direction, position } = request
+  const tileOrigin = tileOriginFor(request.block)
   const velocity = velocityFor(direction, defaults.baseSpeedMPerSecond)
   return {
     dimension: position.dimension,
@@ -280,8 +305,8 @@ const particleSpawnSpecFor = (
     positionY: position.y,
     positionZ: position.z,
     tint: request.color ?? defaults.color,
-    uvU: 0,
-    uvV: 0,
+    uvU: tileOrigin.u,
+    uvV: tileOrigin.v,
     velocity,
   }
 }
