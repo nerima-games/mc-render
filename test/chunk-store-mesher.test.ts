@@ -792,6 +792,7 @@ describe('attachChunkStoreRenderer', () => {
       const resident = chunkWithStates(0, 0, [
         { blockType: 'wheat_crop', position: [2, 20, 2], state: { age: 0 } },
         { blockType: 'wheat_crop', position: [4, 20, 2], state: { age: 7 } },
+        { blockType: 'nether_wart_crop', position: [8, 20, 2], state: { age: 3 } },
       ])
       const batches = yield* Ref.make<ReadonlyArray<{
         readonly changed: ReadonlyArray<ChunkCoord>
@@ -855,6 +856,7 @@ describe('attachChunkStoreRenderer', () => {
         )].sort((left, right) => left - right)
       expect(tilesForBlockAtX(2)).toStrictEqual([211])
       expect(tilesForBlockAtX(4)).toStrictEqual([blockTextureManifest.variants.wheat_crop[7]])
+      expect(tilesForBlockAtX(8)).toStrictEqual([blockTextureManifest.variants.nether_wart_crop[2]])
       yield* attachment.detach
       yield* pool.shutdown
     }),
