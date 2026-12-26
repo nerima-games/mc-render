@@ -1,6 +1,12 @@
 {
   "group": "wood",
   "palettes": {
+    "spruce-bark": { "shade": "#211C20", "shadow": "#44302A", "base": "#674735", "light": "#927056", "accent": "#C2A482" },
+    "jungle-bark": { "shade": "#342632", "shadow": "#69513E", "base": "#967650", "light": "#C29B6A", "accent": "#E1C69A" },
+    "acacia-bark": { "shade": "#343338", "shadow": "#5B5955", "base": "#817B6E", "light": "#B58B65", "accent": "#E9A05D" },
+    "spruce-canopy": { "shade": "#16362D", "shadow": "#245040", "base": "#356D4B", "light": "#5A9360", "accent": "#93B879" },
+    "jungle-canopy": { "shade": "#19402B", "shadow": "#2F6233", "base": "#4A8739", "light": "#74AD50", "accent": "#A7CF70" },
+    "acacia-canopy": { "shade": "#374826", "shadow": "#576631", "base": "#7B8A42", "light": "#A4AE5E", "accent": "#D0CB85" },
     "honeywood": {
       "shade": "#302832",
       "shadow": "#61434A",
@@ -38,6 +44,12 @@
     }
   },
   "recipes": {
+    "spruce_log": { "palette": "spruce-bark", "pattern": "bark-grain", "alpha": "opaque", "faces": { "top": "wood-rings", "side": "bark-grain", "bottom": "wood-rings" } },
+    "jungle_log": { "palette": "jungle-bark", "pattern": "bark-grain", "alpha": "opaque", "faces": { "top": "wood-rings", "side": "bark-grain", "bottom": "wood-rings" } },
+    "acacia_log": { "palette": "acacia-bark", "pattern": "bark-grain", "alpha": "opaque", "faces": { "top": "wood-rings", "side": "bark-grain", "bottom": "wood-rings" } },
+    "spruce_leaves": { "palette": "spruce-canopy", "pattern": "leaf-canopy", "alpha": "cutout" },
+    "jungle_leaves": { "palette": "jungle-canopy", "pattern": "leaf-canopy", "alpha": "cutout" },
+    "acacia_leaves": { "palette": "acacia-canopy", "pattern": "leaf-canopy", "alpha": "cutout" },
     "oak_log": {
       "palette": "honeywood",
       "pattern": "bark-grain",
