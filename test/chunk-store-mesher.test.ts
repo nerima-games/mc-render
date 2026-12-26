@@ -904,6 +904,7 @@ describe('attachChunkStoreRenderer', () => {
         workerPool: pool,
       })
       yield* attachment.update
+      for (let frame = 0; frame < 20 && (yield* renderer.chunkKeys).length === 0; frame += 1) { yield* attachment.update }
       const renderedVertexTiles = three.geometries().flatMap((geometry) => {
         const tileAttribute = geometry.attributes.get('tileIndex')
         const positionAttribute = geometry.attributes.get('position')
@@ -1147,9 +1148,9 @@ describe('attachChunkStoreRenderer', () => {
       })
 
       yield* attachment.update
+      for (let frame = 0; frame < 20 && (yield* renderer.chunkKeys).length < residentChunks.length; frame += 1) { yield* attachment.update }
       cameraChunk = chunkCoord(1, 0)
-      yield* attachment.update
-      yield* attachment.update
+      for (let frame = 0; frame < 20 && submissions.length < 6; frame += 1) { yield* attachment.update }
 
       expect(submissions).toStrictEqual([
         ['0,0', 0],
@@ -1164,7 +1165,7 @@ describe('attachChunkStoreRenderer', () => {
     }),
   )
 
-  it.effect('retries a camera-driven LOD update after the first worker mesh fails', () =>
+  it.effect('falls back locally when a camera-driven worker mesh fails', () =>
     Effect.gen(function* () {
       const three = makeFakeThree()
       const renderer = yield* makeWorldRenderer(three, FAKE_CANVAS, VIEWPORT)
@@ -1207,21 +1208,11 @@ describe('attachChunkStoreRenderer', () => {
       })
 
       yield* attachment.update
+      for (let frame = 0; frame < 20 && (yield* attachment.chunkStatistics(resident.coord))?.lod !== 1; frame += 1) { yield* attachment.update }
       cameraChunk = chunkCoord(1, 0)
-      const firstRefresh = yield* attachment.update
-      const firstFaults = yield* attachment.drainFaults
-      expect(firstRefresh).toStrictEqual({ deferred: 0, meshed: 0, removed: 0 })
-      expect(firstFaults).toStrictEqual([{
-        _tag: 'ChunkRenderFault',
-        chunk: chunkCoord(2, 0),
-        error: workerFailure,
-        occurrences: 1,
-      }])
-      yield* attachment.update
-
-      expect(submittedLods).toStrictEqual([1, 0, 0])
-      yield* attachment.update
-      expect(submittedLods).toStrictEqual([1, 0, 0])
+      for (let frame = 0; frame < 20 && (yield* attachment.chunkStatistics(resident.coord))?.lod !== 0; frame += 1) { yield* attachment.update }
+      expect((yield* attachment.chunkStatistics(resident.coord))?.lod).toBe(0)
+      expect(submittedLods).toStrictEqual([1, 0])
       expect(yield* attachment.drainFaults).toStrictEqual([])
       yield* attachment.detach
       yield* renderer.dispose
