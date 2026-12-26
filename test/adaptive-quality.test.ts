@@ -26,7 +26,7 @@ describe('frame-rate adaptive quality', () => {
     Effect.sync(() => {
       expect(ADAPTIVE_QUALITY_POLICY).toStrictEqual({
         downgradeBelowFps: 50,
-        recoveryAtOrAboveFps: 60,
+        recoveryAtOrAboveFps: 57,
         sustainedFrames: 20,
         cooldownFrames: 20,
       })
@@ -115,7 +115,7 @@ describe('frame-rate adaptive quality', () => {
     }),
   )
 
-  it.effect('holds the top preset and treats 50 to below 60 FPS as the hysteresis band', () =>
+  it.effect('holds the top preset and treats 50 to below 57 FPS as the hysteresis band', () =>
     Effect.sync(() => {
       const atTop = advanceAdaptiveQuality(createAdaptiveQualityState(), 'ultra', 60)
       expect(atTop.change).toBe('none')
