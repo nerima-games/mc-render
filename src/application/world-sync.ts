@@ -33,6 +33,7 @@
  * can be seen. The batch is the unit of work because the frame is.
  */
 import { BLOCK_IDS, type BlockId, type ChunkCoord, blockTypeOfId, chunkCoord, propertyOfBlockId } from '@nerima-games/mc-kernel'
+import { BLOCK_TEXTURE_ALPHA_MODES, type BlockTextureLookupError, type QuadTileLookup } from '../domain/block-texture-map.js'
 import {
   type BlockShapeQuad,
   type CrossPlantQuad,
@@ -48,7 +49,6 @@ import {
   buildFluidGeometry,
   combineChunkGeometry,
 } from '../domain/chunk-geometry.js'
-import { BLOCK_TEXTURE_ALPHA_MODES, type BlockTextureLookupError, type QuadTileLookup } from '../domain/block-texture-map.js'
 import { CHUNK_SIZE, meshChunk } from '@nerima-games/mc-meshing'
 import { type ChunkGeometryUpdate, type ChunkKey, type WorldRenderer } from './world-renderer.js'
 import { type ChunkMeshInfo, type ChunkMeshStatistics, chunkMeshStatistics } from '../domain/chunk-mesh-statistics.js'
@@ -214,10 +214,13 @@ const splitSpecialBlocks = (quads: ReadonlyArray<SpecialBlockQuad>) => {
   const opaque: Array<SpecialBlockQuad> = []
   const cutout: Array<SpecialBlockQuad> = []
   for (const quad of quads) {
-    if (CUTOUT_SPECIAL_IDS.has(quad.blockId)) cutout.push(quad)
-    else opaque.push(quad)
+    if (CUTOUT_SPECIAL_IDS.has(quad.blockId)) {
+      cutout.push(quad)
+    } else {
+      opaque.push(quad)
+    }
   }
-  return { opaque, cutout }
+  return { cutout, opaque }
 }
 
 const buildChunkLayerGeometryBuffers = ({
@@ -296,9 +299,9 @@ const buildChunkLayerGeometryBuffersWithLookup = ({
       blockShapes: buildBlockShapeGeometry([...blockShapes, ...special.opaque], originX, originZ, color, {
         resolve: tileLookup,
       }),
-      cutoutSpecial: buildBlockShapeGeometry(special.cutout, originX, originZ, color, { resolve: tileLookup }),
       crossPlants: buildCrossPlantGeometry(crossPlants, originX, originZ, color, { resolve: tileLookup }),
       cutout: buildChunkGeometry(renderLayers.cutout, originX, originZ, color, { resolve: tileLookup }),
+      cutoutSpecial: buildBlockShapeGeometry(special.cutout, originX, originZ, color, { resolve: tileLookup }),
       opaque: buildChunkGeometry(renderLayers.opaque, originX, originZ, color, { resolve: tileLookup }),
       transparent: buildChunkGeometry(renderLayers.transparentSolid, originX, originZ, color, {
         resolve: tileLookup,
