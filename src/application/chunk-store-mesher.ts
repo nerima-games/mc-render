@@ -641,11 +641,11 @@ const withWorkerPipeline = (mesher: ChunkMesher, context: WorkerPipelineContext)
     const lod = yield* Effect.fromResult(selectChunkLod(coord, options))
     return { input: toMeshingChunkInput(worldgenInput), lod }
   })
-  const partialWithCache = (coord: ChunkCoord, cache: PartialRemeshCache): Effect.Effect<WorkerPreparation, ChunkMesherError> => Effect.gen(function* () {
+  const partialWithCache = (coord: ChunkCoord, partialCache: PartialRemeshCache): Effect.Effect<WorkerPreparation, ChunkMesherError> => Effect.gen(function* () {
     const prepared = yield* prepareWorkerInput(coord)
     if (prepared === undefined) { return { _tag: 'absent' as const } }
     if (prepared.lod !== LOD_FINEST) { return { _tag: 'full' as const } }
-    const result = yield* Effect.fromResult(cache.remesh(coord, prepared.input, config))
+    const result = yield* Effect.fromResult(partialCache.remesh(coord, prepared.input, config))
     if (result === undefined) { return { _tag: 'full' as const } }
     return { _tag: 'prepared' as const, value: stagedMesh({ coord, input: prepared.input, layers: result.layers, lod: prepared.lod, remesh: { kind: 'partial', region: result.region } }) }
   })
