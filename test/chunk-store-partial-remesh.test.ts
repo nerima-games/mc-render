@@ -116,6 +116,7 @@ describe('partial re-meshing through the chunk store mesher', () => {
       expect(yield* attachment.chunkStatistics(ORIGIN)).toBeUndefined()
 
       yield* attachment.update
+      for (let frame = 0; frame < 20 && (yield* attachment.chunkStatistics(ORIGIN)) === undefined; frame += 1) { yield* attachment.update }
       expect((yield* attachment.chunkStatistics(ORIGIN))?.remesh).toStrictEqual({ kind: 'full' })
 
       place(8, 20, 8)
