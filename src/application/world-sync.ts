@@ -52,7 +52,7 @@ import {
 import { CHUNK_SIZE, meshChunk } from '@nerima-games/mc-meshing'
 import { type ChunkGeometryUpdate, type ChunkKey, type WorldRenderer } from './world-renderer.js'
 import { type ChunkMeshInfo, type ChunkMeshStatistics, chunkMeshStatistics } from '../domain/chunk-mesh-statistics.js'
-import { Effect, Ref, Result, Schema, Semaphore } from 'effect'
+import { Effect, Fiber, Ref, Result, Schema, Semaphore } from 'effect'
 import { KEEP_SEAMS, type SeamCloser, seamCloserFor } from '../domain/chunk-seams.js'
 import { type LightQueueUnderflowError, chunkKeyOf as worldgenChunkKeyOf } from '@nerima-games/mc-worldgen'
 import type { ChunkMeshingWorkerFailure } from './chunk-meshing-worker.js'
@@ -868,6 +868,7 @@ type WorkerSyncState = {
   readonly pending: Map<ChunkKey, WorkerJob>
   readonly active: Map<ChunkKey, WorkerJob>
   readonly completed: Array<WorkerCompletion>
+  readonly fibers: Map<ChunkKey, Fiber.Fiber<void>>
   readonly limit: number
   generation: number
   closed: boolean
@@ -877,7 +878,7 @@ type PreparedUpdate = Readonly<{ chunk: ChunkRef; staged: StagedChunkMesh; geome
 const WORKER_QUEUE_MULTIPLIER = 2
 
 const makeWorkerSyncState = (concurrency: WorkerCount): WorkerSyncState => ({
-  active: new Map(), closed: false, completed: [], current: new Map(), generation: 0,
+  active: new Map(), closed: false, completed: [], current: new Map(), fibers: new Map(), generation: 0,
   limit: concurrency * WORKER_QUEUE_MULTIPLIER, pending: new Map(),
 })
 
@@ -946,6 +947,7 @@ const collectWorkerCompletion = (
   const { chunk, generation } = completion
   const key = chunkKeyOf(chunk)
   state.active.delete(key)
+  state.fibers.delete(key)
   if (state.current.get(key) !== generation) { return }
   yield* collectPreparedCompletion(completion, state, options, ready, faults)
 })
@@ -956,9 +958,10 @@ const startWorkerJobs = (state: WorkerSyncState, pipeline: NonNullable<ChunkMesh
     if (!state.active.has(key)) {
       state.pending.delete(key)
       state.active.set(key, job)
-      yield* Effect.forkDetach(Effect.map(Effect.result(pipeline.full(job.chunk)), (result) => {
+      const fiber = yield* Effect.forkDetach(Effect.map(Effect.result(pipeline.full(job.chunk)), (result) => {
         if (!state.closed) { state.completed.push({ ...job, result }) }
       }))
+      state.fibers.set(key, fiber)
     }
   }
 })
@@ -1101,6 +1104,8 @@ const stopWorkerState = (state: WorkerSyncState, mesher: ChunkMesher): Effect.Ef
   state.pending.clear()
   state.current.clear()
   yield* Effect.forEach(state.active.values(), (job) => mesher.cancel?.(job.chunk) ?? Effect.void)
+  yield* Fiber.interruptAll(state.fibers.values())
+  state.fibers.clear()
   state.active.clear()
   state.completed.length = EMPTY_GEOMETRY_COUNT
 })
