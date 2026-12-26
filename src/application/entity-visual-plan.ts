@@ -697,8 +697,7 @@ const endermanMouth = (head: MobVisualPartPlan): MobVisualPartPlan => {
   }
 }
 
-const angryEndermanParts = (parts: ReadonlyArray<MobVisualPartPlan>): ReadonlyArray<MobVisualPartPlan> => {
-  const head = parts.find((part) => part.id === 'head')!
+const buildAngryEndermanParts = (parts: ReadonlyArray<MobVisualPartPlan>, head: MobVisualPartPlan): ReadonlyArray<MobVisualPartPlan> => {
   const [, headHeight] = head.size
   const [, , angle] = head.rotation
   const lift = headHeight * ENDERMAN_HEAD_LIFT_UNITS / ENDERMAN_HEAD_HEIGHT_UNITS
@@ -712,6 +711,9 @@ const angryEndermanParts = (parts: ReadonlyArray<MobVisualPartPlan>): ReadonlyAr
     return { ...part, center: [x + offsetX, y + offsetY, z] as const }
   }), endermanJaw(head), endermanMouth(head)]
 }
+
+const angryEndermanParts = (parts: ReadonlyArray<MobVisualPartPlan>): ReadonlyArray<MobVisualPartPlan> =>
+  parts.filter((part) => part.id === 'head').flatMap((head) => buildAngryEndermanParts(parts, head))
 
 const endermanPartsFor = (entity: RenderEntity, parts: ReadonlyArray<MobVisualPartPlan>): ReadonlyArray<MobVisualPartPlan> => {
   if (entity.kind === 'enderman' && entity.endermanState?.angry === true) {
