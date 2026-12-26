@@ -61,6 +61,20 @@ describe('entity visual planning', () => {
         .toBeCloseTo(calmHead.size[1] * 5 / 8)
     }
   })
+  it('stacks the angry enderman jaw, mouth and head without gaps', () => {
+    const calm = Result.getOrThrow(planEntityVisual(entity({ kind: 'enderman' })))
+    const angry = Result.getOrThrow(planEntityVisual(entity({ kind: 'enderman', endermanState: { angry: true } })))
+    const calmHead = calm.parts.find((part) => part.id === 'head')!
+    const head = angry.parts.find((part) => part.id === 'head')!
+    const jaw = angry.parts.find((part) => part.id === 'jaw')!
+    const mouth = angry.parts.find((part) => part.id === 'mouth')!
+    expect(jaw.size[1]).toBeLessThan(calmHead.size[1])
+    expect(mouth.size[1]).toBeGreaterThan(0)
+    expect(jaw.center[1] - jaw.size[1] / 2).toBeCloseTo(calmHead.center[1] - calmHead.size[1] / 2)
+    expect(jaw.center[1] + jaw.size[1] / 2).toBeCloseTo(mouth.center[1] - mouth.size[1] / 2)
+    expect(mouth.center[1] + mouth.size[1] / 2).toBeCloseTo(head.center[1] - head.size[1] / 2)
+    expect(mouth.color).not.toStrictEqual(head.color)
+  })
   it('plans an item as a small gold cube at the entity position', () => {
     expectVisualShape(entity({ category: 'item', facingRadians: Math.PI / 2 }), {
       facingRadians: Math.PI / 2,

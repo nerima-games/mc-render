@@ -1400,7 +1400,7 @@ pnpm exec tsx scripts/entity-models/generate.ts --check
 ### 3.8 `syncEntities` の入力検証
 
 `syncEntities(entities)` はrenderer DTOの配列を `RenderEntitySchema` で実行時検証し、
-`Effect.Effect<void, Schema.SchemaError>` を返す。DTOや `animation`、`witherState`、
+`Effect.Effect<void, Schema.SchemaError>` を返す。DTOや `animation`、`endermanState`、`witherState`、
 `witherSkullProjectile` に定義のないキーを含めると失敗する。不正な入力はメッシュの照合前に
 `Schema.SchemaError` となり、その呼び出しではエンティティとモデル診断を更新しない。
 
@@ -1415,6 +1415,8 @@ Witherのチャージ残り時間と体力、projectileの爆発力と速度は�
 指定する場合は `state` が必須で、位相は0、歩行量は `state: 'walk'` のとき1、それ以外は0を既定値とする。
 攻撃進行度は0、`progress` は `hurt` または `death` の状態なら1、それ以外なら0を既定値とし、
 明示した被ダメージ・死亡の進行度は `progress` より優先する。
+
+`kind: 'enderman'` の `endermanState` は `{ angry: boolean }` である。省略時は怒っていない状態で描画する。
 
 `kind: 'wither'` の `witherState` を省略すると、チャージ残り時間0、体力300、状態 `airborne`、
 エンティティ位置と向きから求めた速度を使う。`kind: 'wither_skull'` の `witherSkullProjectile` を省略すると、
