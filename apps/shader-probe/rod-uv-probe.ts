@@ -29,7 +29,7 @@ for (const block of ['end_rod', 'redstone_torch'] as const) {
       ao: 0, blockId: Option.getOrThrow(blockIdOf(block)), direction: 'zPos' as const,
       kind: 'blockModel' as const, nx: 0, ny: 0, nz: 1, role: 'side' as const,
       vertices: [[0, 0, 0], [2 / 16, 0, 0], [2 / 16, height, 0], [0, height, 0]] as const,
-    }
+    } as const
     const tile = Result.getOrThrow(tileIndexForBlockName(block, 'side'))
     const buffers = buildBlockShapeGeometry([quad], 0, 0, () => [255, 255, 255], () => tile)
     if (mode === 'candidate') {
@@ -43,7 +43,7 @@ for (const block of ['end_rod', 'redstone_torch'] as const) {
     geometry.setAttribute(CHUNK_SHADER_ATTRIBUTES.tileIndex, new THREE.BufferAttribute(buffers.tileIndices, 1))
     geometry.setAttribute(CHUNK_SHADER_ATTRIBUTES.animationKind, new THREE.BufferAttribute(buffers.animationKinds, 1))
     geometry.setIndex(Array.from(buffers.indices))
-    const { material } = makeChunkShaderMaterial(THREE, atlas)
+    const { material } = makeChunkShaderMaterial<HTMLCanvasElement, THREE.BufferGeometry, THREE.MeshBasicMaterial, THREE.ShaderMaterial>(THREE, atlas)
     const scene = new THREE.Scene()
     scene.add(new THREE.Mesh(geometry, material))
     const camera = new THREE.OrthographicCamera(-0.15, 0.15, height * 0.6, -height * 0.6, 0.1, 10)
