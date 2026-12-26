@@ -13,6 +13,7 @@ const config: PlaywrightTestConfig = defineConfig({
     headless: true,
     launchOptions: {
       args: [
+        '--mute-audio',
         '--enable-webgl',
         '--ignore-gpu-blocklist',
         '--use-gl=angle',
