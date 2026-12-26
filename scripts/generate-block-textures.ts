@@ -19,7 +19,7 @@ const PATTERNS = [
   'chest', 'dispenser', 'dropper', 'rail', 'powered-rail', 'pressure-plate',
   'lever', 'observer', 'repeater', 'comparator', 'furrow', 'redstone-wire', 'redstone-torch',
   'portal-frame', 'portal-frame-filled', 'door', 'door-open', 'cauldron', 'bookshelf', 'sticky-piston',
-  'water-cauldron', 'tnt-wrap', 'brewing-stand',
+  'water-cauldron', 'tnt-wrap', 'brewing-stand', 'smoker', 'blast-furnace',
 ] as const
 
 type FaceRole = (typeof FACE_ROLES)[number]
@@ -897,6 +897,68 @@ const renderFurnace: PatternRenderer = (context) => {
   }
 }
 
+const lighterCasingSwatch = (face: FaceRole): number => face === 'top' ? 2 : 3
+
+const renderHearth = ({ rect, set }: DrawingContext): void => {
+  rect(3, 10, 10, 5, 0)
+  rect(3, 13, 10, 2, 4)
+  for (const x of [5, 7, 8, 10]) {
+    set(x, 12, 4)
+  }
+}
+
+const renderSmoker: PatternRenderer = (context) => {
+  const { face, fill, random, rect, line } = context
+  fill(lighterCasingSwatch(face))
+  if (face !== 'side') {
+    for (const x of [0, 5, 10]) {
+      line(x, 0, x, 15, 1)
+      for (const y of [1, 6, 11]) {
+        const grainX = x + 2 + Math.floor(random() * 2)
+        const grainY = y + Math.floor(random() * 3)
+        line(grainX, grainY, grainX, grainY + 1, 1)
+      }
+    }
+    return
+  }
+  line(1, 9, 1, 15, 1)
+  line(14, 9, 14, 15, 1)
+  rect(1, 1, 14, 8, 1)
+  rect(2, 2, 12, 6, 0)
+  line(4, 2, 4, 7, 3)
+  rect(7, 2, 2, 6, 3)
+  line(11, 2, 11, 7, 3)
+  line(2, 9, 13, 9, 3)
+  renderHearth(context)
+}
+
+const renderBlastFurnace: PatternRenderer = (context) => {
+  const { face, fill, rect, line, set } = context
+  const lighter = lighterCasingSwatch(face)
+  fill(1)
+  line(0, 0, 15, 0, lighter)
+  line(0, 8, 15, 8, lighter)
+  for (const x of face === 'side' ? [1, 14] : [2, 6, 10, 14]) {
+    for (const y of [2, 6, 10, 14]) {
+      set(x, y, lighter)
+    }
+  }
+  if (face !== 'side') {
+    for (const [x, y] of [[0, 0], [8, 0], [4, 8], [12, 8]] as const) {
+      line(x, y, x, y + 7, lighter)
+    }
+    return
+  }
+  for (const y of [2, 5]) {
+    rect(3, y, 10, 2, 0)
+    line(3, y + 2, 12, y + 2, 3)
+  }
+  rect(2, 9, 12, 7, 3)
+  renderHearth(context)
+  rect(5, 12, 6, 1, 4)
+  rect(7, 11, 2, 1, 4)
+}
+
 const renderCraftingTable: PatternRenderer = (context) => {
   renderPlankGrain(context)
   const { face, rect, line, set } = context
@@ -1559,6 +1621,8 @@ const PATTERN_RENDERERS: Readonly<Record<PatternName, PatternRenderer>> = {
   'water-cauldron': renderWaterCauldron,
   'tnt-wrap': renderTntWrap,
   'brewing-stand': renderBrewingStand,
+  smoker: renderSmoker,
+  'blast-furnace': renderBlastFurnace,
 }
 
 const drawTile = (

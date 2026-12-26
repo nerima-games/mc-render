@@ -85,6 +85,20 @@
       "light": "#A3B3B2",
       "accent": "#D6D8C7"
     },
+    "smoked-timber": {
+      "shade": "#1F1A1D",
+      "shadow": "#3A2B29",
+      "base": "#573D2F",
+      "light": "#8D6746",
+      "accent": "#E59A48"
+    },
+    "blast-steel": {
+      "shade": "#161B22",
+      "shadow": "#29313A",
+      "base": "#5F6B74",
+      "light": "#9BA6AB",
+      "accent": "#F2A24A"
+    },
     "mechanical-iron": {
       "shade": "#18232C",
       "shadow": "#40515C",
@@ -453,6 +467,16 @@
         "side": "furnace",
         "bottom": "machine-panel"
       }
+    },
+    "smoker": {
+      "palette": "smoked-timber",
+      "pattern": "smoker",
+      "alpha": "opaque"
+    },
+    "blast_furnace": {
+      "palette": "blast-steel",
+      "pattern": "blast-furnace",
+      "alpha": "opaque"
     },
     "nether_brick": {
       "palette": "nether-brick",

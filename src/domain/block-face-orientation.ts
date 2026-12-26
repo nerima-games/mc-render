@@ -58,6 +58,7 @@ const observerLayout: FaceLayout = (direction, front) => {
 }
 
 const LAYOUT_BY_BLOCK: ReadonlyMap<unknown, FaceLayout> = new Map<BlockType, FaceLayout>([
+  ['blast_furnace', frontOnSideTile],
   ['chest', frontOnSideTile],
   ['dispenser', frontOnSideTile],
   ['dropper', frontOnSideTile],
@@ -66,6 +67,7 @@ const LAYOUT_BY_BLOCK: ReadonlyMap<unknown, FaceLayout> = new Map<BlockType, Fac
   ['observer', observerLayout],
   ['piston', frontOnTopTile],
   ['piston_head', frontOnTopTile],
+  ['smoker', frontOnSideTile],
   ['sticky_piston', frontOnTopTile],
 ])
 
