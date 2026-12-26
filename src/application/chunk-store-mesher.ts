@@ -502,7 +502,10 @@ const makeMeshedLodTracker = (options: ChunkStoreMeshingOptions): MeshedLodTrack
   let reconciledDistance: RenderDistanceChunks | undefined = undefined
   const remember = (coord: ChunkCoord, lod: LodLevel, mesh: ChunkMesh | undefined): ChunkMesh | undefined => {
     if (mesh !== undefined && options.renderDistance !== undefined) {
-      meshedLods.set(`${coord.cx},${coord.cz}`, { chunk: coord, lod })
+      const key = `${coord.cx},${coord.cz}`
+      const previous = meshedLods.get(key)
+      meshedLods.set(key, { chunk: coord, lod })
+      if (previous?.lod !== lod) { reconciledCameraChunk = undefined }
     }
     return mesh
   }
