@@ -1050,6 +1050,21 @@ describe('chunk geometry in the scene', () => {
 })
 
 describe('entity meshes in the scene', () => {
+  it.effect('adds and removes the angry enderman jaw as the state changes', () =>
+    Effect.gen(function* () {
+      const three = makeFakeThree()
+      const renderer = yield* makeWorldRenderer(three, FAKE_CANVAS, VIEWPORT)
+      const entity = { id: 'enderman', kind: 'enderman', feetPosition: { x: 0, y: 0, z: 0 } }
+      yield* renderer.syncEntities([entity])
+      const calmCount = sceneObjects(three).length
+      yield* renderer.syncEntities([{ ...entity, endermanState: { angry: true } }])
+      expect(sceneObjects(three)).toHaveLength(calmCount + 1)
+      yield* renderer.syncEntities([{ ...entity, endermanState: { angry: false } }])
+      expect(sceneObjects(three)).toHaveLength(calmCount)
+      yield* renderer.dispose
+    }),
+  )
+
   it.effect('uses the host entity material and atlas UVs on six cube faces', () =>
     Effect.gen(function* () {
       const three = makeFakeThree()

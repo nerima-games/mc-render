@@ -1737,6 +1737,13 @@ const copiedWitherSkullProjectile = (entity: RenderEntity): Pick<RenderEntity, '
   }
 }
 
+const copiedEndermanState = (entity: RenderEntity): Pick<RenderEntity, 'endermanState'> => {
+  if (entity.endermanState === undefined) {
+    return {}
+  }
+  return { endermanState: { ...entity.endermanState } }
+}
+
 const copyEntity = (entity: RenderEntity): RenderEntity => ({
   feetPosition: { ...entity.feetPosition },
   id: entity.id,
@@ -1746,7 +1753,7 @@ const copyEntity = (entity: RenderEntity): RenderEntity => ({
   ...copiedFacingRadians(entity),
   ...copiedEntityFrameFields(entity),
   ...copiedAnimation(entity),
-  ...(entity.endermanState === undefined ? {} : { endermanState: { ...entity.endermanState } }),
+  ...copiedEndermanState(entity),
   ...copiedWitherState(entity),
   ...copiedWitherSkullProjectile(entity),
 })
