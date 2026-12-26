@@ -29,4 +29,4 @@ jobs:
           NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       - run: nix develop --command pnpm install --frozen-lockfile
       - run: nix develop --command pnpm exec playwright install --with-deps chromium
-      - run: nix develop --command node scripts/mip-probe.mjs
+      - run: nix develop --command pnpm exec playwright test e2e/shader-probe.e2e.spec.ts --grep 'chunk atlas mip selection'
