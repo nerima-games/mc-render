@@ -15,6 +15,7 @@ import {
   type MeshQuad,
 } from '../src/domain/chunk-geometry'
 import { BLOCK_SHAPE_BOUNDS, meshBlockShapes } from '../src/domain/block-shapes'
+import { quadTileForLookup } from '../src/domain/block-texture-map'
 import {
   isBlockShapeQuad,
   isCrossPlantQuad,
@@ -110,6 +111,18 @@ const doorSpecialQuad = (): SpecialBlockQuad => ({
 })
 
 describe('block shape meshing', () => {
+  it.effect('carries redstone power into rendered geometry', () =>
+    Effect.sync(() => {
+      const tile = quadTileForLookup(() => 'redstone_wire')
+      const quad = { ...doorSpecialQuad(), kind: 'redstoneWire' as const }
+      const geometryFor = (power: 0 | 15) => buildBlockShapeGeometry(
+        [{ ...quad, blockState: { power } }], 0, 0, undefined,
+        (value) => Result.getOrThrow(tile(value)),
+      )
+      expect(geometryFor(0)).not.toStrictEqual(geometryFor(15))
+    }),
+  )
+
   it.effect('emits all configured shape kinds with every visible face', () =>
     Effect.sync(() => {
       const chunk = chunkWithBlocks(SHAPE_PLACEMENTS.map(([, lx, y, lz, numericId]) => [lx, y, lz, numericId]))
