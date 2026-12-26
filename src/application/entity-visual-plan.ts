@@ -712,8 +712,13 @@ const buildAngryEndermanParts = (parts: ReadonlyArray<MobVisualPartPlan>, head: 
   }), endermanJaw(head), endermanMouth(head)]
 }
 
-const angryEndermanParts = (parts: ReadonlyArray<MobVisualPartPlan>): ReadonlyArray<MobVisualPartPlan> =>
-  parts.filter((part) => part.id === 'head').flatMap((head) => buildAngryEndermanParts(parts, head))
+export const angryEndermanParts = (parts: ReadonlyArray<MobVisualPartPlan>): ReadonlyArray<MobVisualPartPlan> => {
+  const head = parts.find((part) => part.id === 'head')
+  if (head === undefined) {
+    return parts
+  }
+  return buildAngryEndermanParts(parts, head)
+}
 
 const endermanPartsFor = (entity: RenderEntity, parts: ReadonlyArray<MobVisualPartPlan>): ReadonlyArray<MobVisualPartPlan> => {
   if (entity.kind === 'enderman' && entity.endermanState?.angry === true) {

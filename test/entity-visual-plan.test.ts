@@ -4,7 +4,7 @@ import { EntityRenderProgressSchema } from '../src/domain/entity-render-input'
 import { planMobVisual } from '../src/domain/mob-visual'
 import { itemIconUvForItemId } from '../src/domain/item-icon-map'
 import { planWitherSkullVisual, planWitherVisual } from '../src/domain/wither-visual'
-import { copyRenderEntity, planEntityVisual } from '../src/application/entity-visual-plan'
+import { angryEndermanParts, copyRenderEntity, planEntityVisual } from '../src/application/entity-visual-plan'
 
 const position = { x: 4, y: 70, z: -2 }
 const entityRenderProgress = Schema.decodeUnknownSync(EntityRenderProgressSchema)
@@ -32,6 +32,11 @@ const expectVisualShape = (source: RenderEntity, expected: unknown): void => {
 }
 
 describe('entity visual planning', () => {
+  it('keeps parts unchanged if an enderman visual has no head', () => {
+    const parts = resolvedMobPlan('enderman', { state: 'idle' }).parts.filter((part) => part.id !== 'head')
+    expect(angryEndermanParts(parts)).toBe(parts)
+  })
+
   it('detaches the enderman state when copying an entity', () => {
     const source = entity({ kind: 'enderman', endermanState: { angry: true } })
     const copy = copyRenderEntity(source)
