@@ -507,6 +507,20 @@ describe('makeChunkStoreMesher', () => {
     }),
   )
 
+  it.effect('reports the local meshing error when the worker and fallback both fail', () =>
+    Effect.gen(function* () {
+      const resident = chunk(0, 0, [])
+      const shortChunk = { ...resident, blocks: resident.blocks.subarray(0, resident.blocks.length - 1) }
+      const failure: WorkerPoolFailure = { _tag: 'WorkerPoolFailure', reason: 'worker-failed' }
+      const mesher = makeChunkStoreMesher(storeOf(shortChunk), KERNEL_MESH_CONFIG, {
+        workerPool: workerPoolWithOutcome({ _tag: 'failed', error: failure }),
+      })
+      const result = yield* Effect.result(mesher(shortChunk.coord))
+      expect(Result.isFailure(result)).toBe(true)
+      if (Result.isFailure(result)) { expect(result.failure).toMatchObject({ _tag: 'InvalidChunkBlocksLength' }) }
+    }),
+  )
+
   it.effect('derives fluid and cross-plant routing from kernel properties', () =>
     Effect.gen(function* () {
       const waterId = BLOCK_IDS.find((blockId) => Result.getOrThrow(propertyOfBlockId(blockId, 'fluid')) === 'water')
