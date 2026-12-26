@@ -382,6 +382,7 @@ describe('block texture generation', () => {
     expect(stages).toHaveLength(3)
     for (const tile of stages) {
       const content = tileContent(result.rgba, tile)
+      expect(Array.from({ length: 16 }, (_, x) => content[(15 * 16 + x) * 4 + 3]).some((alpha) => alpha !== 0)).toBe(true)
       let separatedRows = 0
       let visible = 0
       let dark = 0
