@@ -45,6 +45,7 @@ import {
 import { CHUNK_SIZE } from '@nerima-games/mc-meshing'
 import type { CrossPlantQuad, GeometryQuad, MeshQuad, QuadColor, SpecialBlockQuad } from '../src/domain/chunk-geometry'
 import { TILE_BY_BLOCK_NAME, quadTileForLookup } from '../src/domain/block-texture-map'
+import { AtlasTileIndexSchema } from '../src/domain/texture-atlas'
 import { FAKE_CANVAS, makeFakeThree } from './support/fake-three'
 import { blockId, chunkCoord } from './support/kernel-brands'
 import { WorkerCountSchema } from '../src/domain/worker-parallelism.js'
@@ -138,7 +139,9 @@ describe('syncWorld', () => {
         vertices: [[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0]],
       }
       const faces = [...registered, unknown]
-      const tile = (face: GeometryQuad) => face.blockId
+      const tile = (face: GeometryQuad) => Schema.decodeUnknownSync(AtlasTileIndexSchema)(
+        faces.findIndex((candidate) => candidate.blockId === face.blockId),
+      )
       for (const options of [{ tile }, { tileLookup: (face: GeometryQuad) => Result.succeed(tile(face)) }]) {
         const updates: Array<ChunkGeometryUpdate> = []
         const renderer = {
@@ -153,10 +156,8 @@ describe('syncWorld', () => {
         yield* syncWorld(renderer, source, () => Effect.succeed(mesh), options)
         expect(updates[0]?.buffers.quadCount).toBe(2)
         expect(updates[0]?.cutoutBuffers?.quadCount).toBe(3)
-        expect(new Set(updates[0]?.buffers.tileIndices)).toEqual(new Set([Option.getOrThrow(blockIdOf('stone_button')), blockId(65535)]))
-        expect(new Set(updates[0]?.cutoutBuffers?.tileIndices)).toEqual(new Set((['end_rod', 'redstone_torch', 'redstone_wire'] as const).map((name) =>
-          Option.getOrThrow(blockIdOf(name)),
-        )))
+        expect(new Set(updates[0]?.buffers.tileIndices)).toEqual(new Set([3, 4]))
+        expect(new Set(updates[0]?.cutoutBuffers?.tileIndices)).toEqual(new Set([0, 1, 2]))
       }
     }),
   )
