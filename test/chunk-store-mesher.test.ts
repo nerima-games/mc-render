@@ -816,6 +816,56 @@ describe('blockNameFromKernel', () => {
 })
 
 describe('attachChunkStoreRenderer', () => {
+  it.effect('rechecks LOD after distance changes again while a worker is busy', () =>
+    Effect.gen(function* () {
+      const renderer = yield* makeWorldRenderer(makeFakeThree(), FAKE_CANVAS, VIEWPORT)
+      const resident = chunk(2, 0, [])
+      const batches = yield* Ref.make<ReadonlyArray<{ readonly changed: ReadonlyArray<ChunkCoord>; readonly removed: ReadonlyArray<ChunkCoord> }>>([
+        { changed: [resident.coord], removed: [] },
+      ])
+      const store: RendererChunkStore = {
+        peek: () => Effect.succeed(resident),
+        neighbours: () => Effect.succeed({}),
+        getLight: () => Effect.succeed({ _tag: 'Light', block: 15, sky: 15 }),
+        subscribeDirty: Effect.succeed({
+          drain: Ref.modify(batches, ([next, ...rest]) => [next ?? { changed: [], removed: [] }, rest]),
+          unsubscribe: Effect.void,
+        }),
+      }
+      let distance = RenderDistanceChunks(4)
+      const submitted: Array<number> = []
+      const pending: { finish?: () => void } = {}
+      const workerPool: Pick<WorkerPool<ChunkMeshingWorkerPayload, ChunkMeshingWorkerResult>, 'cancel' | 'concurrency' | 'submit'> = {
+        cancel: () => Effect.succeed(0),
+        concurrency: workerCount(1),
+        submit: (_key, payload) => {
+          submitted.push(payload.lod)
+          if (submitted.length === 2) {
+            return Effect.promise(() => new Promise((resolve) => {
+              pending.finish = () => resolve({ _tag: 'completed', result: { _tag: 'meshed', layers: emptyLayers } })
+            }))
+          }
+          return Effect.succeed({ _tag: 'completed', result: { _tag: 'meshed', layers: emptyLayers } })
+        },
+      }
+      const attachment = yield* attachChunkStoreRenderer(renderer, store, { cameraChunk: () => chunkCoord(0, 0), renderDistance: () => distance, workerPool })
+      for (let frame = 0; frame < 20 && (yield* attachment.chunkStatistics(resident.coord))?.lod !== 1; frame += 1) { yield* attachment.update }
+      expect((yield* attachment.chunkStatistics(resident.coord))?.lod).toBe(1)
+      distance = RenderDistanceChunks(8)
+      for (let frame = 0; frame < 20 && pending.finish === undefined; frame += 1) { yield* attachment.update }
+      expect(pending.finish).toBeDefined()
+      distance = RenderDistanceChunks(4)
+      yield* attachment.update
+      pending.finish?.()
+      for (let turn = 0; turn < 20; turn += 1) { yield* Effect.yieldNow }
+      for (let frame = 0; frame < 20 && submitted.length < 3; frame += 1) { yield* attachment.update }
+      for (let frame = 0; frame < 20 && (yield* attachment.chunkStatistics(resident.coord))?.lod !== 1; frame += 1) { yield* attachment.update }
+      expect(submitted).toStrictEqual([1, 0, 1])
+      expect((yield* attachment.chunkStatistics(resident.coord))?.lod).toBe(1)
+      yield* attachment.detach
+      yield* renderer.dispose
+    }),
+  )
   it.effect('eventually renders all 1089 chunks from one dirty batch', () =>
     Effect.gen(function* () {
       const renderer = yield* makeWorldRenderer(makeFakeThree(), FAKE_CANVAS, VIEWPORT)
