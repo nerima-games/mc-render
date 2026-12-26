@@ -34,6 +34,8 @@ const REQUIRED_ANIMATION_GROUPS = ['fire', 'lava', 'portal', 'water'] as const
 const MISSING_TEXTURE_STAGE = Symbol('missing-texture-stage')
 const BLOCKS_WITH_TEXTURE_STAGE = new Set(['sapling', 'wheat_crop', 'potato_crop', 'nether_wart_crop'])
 const FIRST_TEXTURE_STAGE_ARGUMENT = 0
+const REDSTONE_POWER_MIN = 0
+const REDSTONE_POWER_MAX = 15
 
 export type TileAssignment = Readonly<Record<FaceRole, AtlasTileIndex>>
 type CompleteBlockFaceMap = Readonly<{ readonly [Block in BlockType]: TileAssignment }>
@@ -707,15 +709,14 @@ export const quadTileForLookup = (blockNameOf: BlockNameLookup): QuadTileLookup 
   return (quad) => {
     const role = orientedFaceRole(blockNameOf, quad)
     if ('kind' in quad && quad.kind === 'redstoneWire' && blockNameOf(quad.blockId) === 'redstone_wire') {
-      const rawPower = quad.blockState?.power
-      const power = typeof rawPower === 'undefined' ? 0 : rawPower
-      if (typeof power !== 'number' || !Number.isInteger(power) || power < 0 || power > 15) {
+      let power = quad.blockState?.power
+      if (typeof power === 'undefined') power = REDSTONE_POWER_MIN
+      if (typeof power !== 'number' || !Number.isInteger(power) || power < REDSTONE_POWER_MIN || power > REDSTONE_POWER_MAX) {
         return Result.fail(lookupFailure('redstone_wire', role, 'missing-texture-variant'))
       }
       const tile = BLOCK_TEXTURE_VARIANTS['redstone_wire']?.[power]
-      return tile === undefined
-        ? Result.fail(lookupFailure('redstone_wire', role, 'missing-texture-variant'))
-        : Result.succeed(tile)
+      if (typeof tile === 'undefined') return Result.fail(lookupFailure('redstone_wire', role, 'missing-texture-variant'))
+      return Result.succeed(tile)
     }
     return quadTileForRole(resolve, quad, role)
   }
