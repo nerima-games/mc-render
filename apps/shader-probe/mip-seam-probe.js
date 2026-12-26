@@ -23,6 +23,7 @@ void main() {
 const fragmentPrefix = `#version 300 es
 precision highp float;
 #define varying in
+#define texture2D texture
 out vec4 outputColor;
 #define gl_FragColor outputColor
 `
