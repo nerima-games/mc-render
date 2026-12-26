@@ -13,9 +13,9 @@
  * as nothing, and so reads as "the world generator only made one chunk".
  */
 import { describe, expect, it } from '@effect/vitest'
-import { Effect, Fiber, Ref, Result, Schema } from 'effect'
+import { Effect, Fiber, Option, Ref, Result, Schema } from 'effect'
 import * as FastCheck from 'fast-check'
-import { BLOCK_IDS, BlockAxis, LocalAxis } from '@nerima-games/mc-kernel'
+import { BLOCK_IDS, BlockAxis, LocalAxis, blockIdOf } from '@nerima-games/mc-kernel'
 import type { Chunk } from '@nerima-games/mc-worldgen'
 import { emptyBlocks, setBlockAt } from '@nerima-games/mc-worldgen/testing'
 import {
@@ -43,7 +43,7 @@ import {
   type BudgetedDirtySourceInputError,
 } from '../src/application/world-sync'
 import { CHUNK_SIZE } from '@nerima-games/mc-meshing'
-import type { CrossPlantQuad, GeometryQuad, MeshQuad, QuadColor } from '../src/domain/chunk-geometry'
+import type { CrossPlantQuad, GeometryQuad, MeshQuad, QuadColor, SpecialBlockQuad } from '../src/domain/chunk-geometry'
 import { TILE_BY_BLOCK_NAME, quadTileForLookup } from '../src/domain/block-texture-map'
 import { FAKE_CANVAS, makeFakeThree } from './support/fake-three'
 import { blockId, chunkCoord } from './support/kernel-brands'
@@ -124,6 +124,32 @@ describe('chunkOrigin', () => {
 })
 
 describe('syncWorld', () => {
+  it.effect('routes cutout special faces separately from opaque special faces', () =>
+    Effect.gen(function* () {
+      const faces: ReadonlyArray<SpecialBlockQuad> = (['end_rod', 'redstone_torch', 'redstone_wire', 'stone_button'] as const).map((name) => ({
+        blockId: Option.getOrThrow(blockIdOf(name)),
+        kind: name === 'redstone_wire' ? 'redstoneWire' as const : name === 'stone_button' ? 'stoneButton' as const : 'blockModel' as const,
+        direction: 'zPos' as const, nx: 0, ny: 0, nz: 1, role: 'side' as const,
+        vertices: [[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0]] as const,
+      } as const))
+      for (const lookup of [false, true]) {
+        const updates: Array<ChunkGeometryUpdate> = []
+        const renderer = {
+          removeChunk: () => Effect.void,
+          setChunks: (batch: ReadonlyArray<ChunkGeometryUpdate>) => Effect.sync(() => updates.push(...batch)),
+        } as unknown as WorldRenderer
+        const source: DirtySource = { drain: Effect.succeed({ changed: [chunkCoord(0, 0)], removed: [] }) }
+        const mesh = Object.assign([], {
+          specialBlocks: faces,
+          renderLayers: { opaque: [], cutout: [], transparentSolid: [], water: [] },
+        })
+        yield* syncWorld(renderer, source, () => Effect.succeed(mesh), lookup ? { tileLookup: quadTileForLookup(blockNameFromKernel) } : {})
+        expect(updates[0]?.buffers.quadCount).toBe(1)
+        expect(updates[0]?.cutoutBuffers?.quadCount).toBe(3)
+      }
+    }),
+  )
+
   it.effect('records typed faults when present mesh fields are unreadable', () =>
     Effect.gen(function* () {
       const three = makeFakeThree()
