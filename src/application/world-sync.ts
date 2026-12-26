@@ -207,7 +207,7 @@ export const chunkOrigin = (chunk: ChunkRef): readonly [number, number] => [
 
 const CUTOUT_SPECIAL_IDS: ReadonlySet<BlockId> = new Set(BLOCK_IDS.filter((blockId) => {
   const blockType = blockTypeOfId(blockId)
-  return Result.isSuccess(blockType) && BLOCK_TEXTURE_ALPHA_MODES[blockType.success] === 'cutout'
+  return Result.isSuccess(blockType) && blockType.success !== undefined && BLOCK_TEXTURE_ALPHA_MODES[blockType.success] === 'cutout'
 }))
 
 const splitSpecialBlocks = (quads: ReadonlyArray<SpecialBlockQuad>) => {
