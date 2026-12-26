@@ -658,15 +658,19 @@ const knownMobVisualKinds = new Set<string>(MOB_VISUAL_KINDS)
 
 const isMobVisualKind = (kind: string): kind is MobVisualKind => knownMobVisualKinds.has(kind)
 
+const ENDERMAN_HEAD_LIFT_FRACTION = 5 / 8
+const ENDERMAN_JAW_HEIGHT_FRACTION = 3 / 8
+const HALF_HEIGHT_DIVISOR = 2
+
 const angryEndermanParts = (parts: ReadonlyArray<MobVisualPartPlan>): ReadonlyArray<MobVisualPartPlan> => {
   const head = parts.find((part) => part.id === 'head')
   if (head === undefined) return parts
-  const lift = head.size[1] * 5 / 8
+  const lift = head.size[1] * ENDERMAN_HEAD_LIFT_FRACTION
   const angle = head.rotation[2]
   const offsetX = -Math.sin(angle) * lift
   const offsetY = Math.cos(angle) * lift
-  const jawHeight = head.size[1] * 3 / 8
-  const jawOffset = (head.size[1] - jawHeight) / 2
+  const jawHeight = head.size[1] * ENDERMAN_JAW_HEIGHT_FRACTION
+  const jawOffset = (head.size[1] - jawHeight) / HALF_HEIGHT_DIVISOR
   const jaw: MobVisualPartPlan = {
     ...head,
     id: 'jaw',
