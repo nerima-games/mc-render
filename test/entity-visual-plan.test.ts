@@ -32,6 +32,22 @@ const expectVisualShape = (source: RenderEntity, expected: unknown): void => {
 }
 
 describe('entity visual planning', () => {
+  it('opens an angry enderman mouth while leaving calm and other mobs unchanged', () => {
+    const visual = (input: Partial<RenderEntity>) => Result.getOrThrow(planEntityVisual(entity(input)))
+    const calm = visual({ kind: 'enderman' })
+    const explicitlyCalm = visual({ kind: 'enderman', endermanState: { angry: false } })
+    const angry = visual({ kind: 'enderman', endermanState: { angry: true } })
+    expect(explicitlyCalm).toStrictEqual(calm)
+    expect(visual({ kind: 'zombie', endermanState: { angry: true } })).toStrictEqual(visual({ kind: 'zombie' }))
+    const calmHead = calm.parts.find((part) => part.id === 'head')!
+    const angryHead = angry.parts.find((part) => part.id === 'head')!
+    expect(angryHead.center[1] - calmHead.center[1]).toBeCloseTo(calmHead.size[1] * 5 / 8)
+    expect(angry.parts.find((part) => part.id === 'jaw')).toBeDefined()
+    for (const id of ['left-eye', 'right-eye']) {
+      expect(angry.parts.find((part) => part.id === id)!.center[1] - calm.parts.find((part) => part.id === id)!.center[1])
+        .toBeCloseTo(calmHead.size[1] * 5 / 8)
+    }
+  })
   it('plans an item as a small gold cube at the entity position', () => {
     expectVisualShape(entity({ category: 'item', facingRadians: Math.PI / 2 }), {
       facingRadians: Math.PI / 2,

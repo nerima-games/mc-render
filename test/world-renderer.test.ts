@@ -1206,6 +1206,14 @@ describe('entity meshes in the scene', () => {
     }),
   )
 
+  it('validates enderman state without accepting extra or malformed fields', () => {
+    const base = { id: 'enderman', kind: 'enderman', feetPosition: { x: 0, y: 0, z: 0 } }
+    expect(Result.isSuccess(decodeRenderEntities([{ ...base, endermanState: { angry: true } }]))).toBe(true)
+    for (const endermanState of [{ angry: 'true' }, {}, { angry: true, extra: true }, null]) {
+      expect(Result.isFailure(decodeRenderEntities([{ ...base, endermanState }]))).toBe(true)
+    }
+  })
+
   it('accepts generated finite entity poses, orientation, animation, and paired light', () => {
     const finitePosition = FastCheck.double({ min: -1000, max: 1000, noNaN: true, noDefaultInfinity: true })
     const yaw = FastCheck.double({ min: -Math.PI, max: Math.PI, noNaN: true, noDefaultInfinity: true })

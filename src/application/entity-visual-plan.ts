@@ -59,6 +59,7 @@ type RenderEntity = {
   readonly facingRadians?: number
   /** Pure animation input used to derive part transforms deterministically. */
   readonly animation?: MobAnimationInput
+  readonly endermanState?: Readonly<{ angry: boolean }>
   /** State projection for a `wither` entity, compatible with mc-sim. */
   readonly witherState?: WitherVisualStateInput
   /** Projectile projection for a `wither_skull` entity, compatible with mc-sim. */
@@ -159,6 +160,7 @@ export const copyRenderEntity = (entity: RenderEntity): RenderEntity => ({
   ...copiedPitchRadians(entity),
   ...copiedFacingRadians(entity),
   ...copiedAnimation(entity),
+  ...(entity.endermanState === undefined ? {} : { endermanState: { ...entity.endermanState } }),
   ...copiedWitherState(entity),
   ...copiedWitherSkullProjectile(entity),
 })
@@ -656,6 +658,26 @@ const knownMobVisualKinds = new Set<string>(MOB_VISUAL_KINDS)
 
 const isMobVisualKind = (kind: string): kind is MobVisualKind => knownMobVisualKinds.has(kind)
 
+const angryEndermanParts = (parts: ReadonlyArray<MobVisualPartPlan>): ReadonlyArray<MobVisualPartPlan> => {
+  const head = parts.find((part) => part.id === 'head')
+  if (head === undefined) return parts
+  const lift = head.size[1] * 5 / 8
+  const angle = head.rotation[2]
+  const offsetX = -Math.sin(angle) * lift
+  const offsetY = Math.cos(angle) * lift
+  const jawHeight = head.size[1] * 3 / 8
+  const jawOffset = (head.size[1] - jawHeight) / 2
+  const jaw: MobVisualPartPlan = {
+    ...head,
+    id: 'jaw',
+    center: [head.center[0] + Math.sin(angle) * jawOffset, head.center[1] - Math.cos(angle) * jawOffset, head.center[2]],
+    size: [head.size[0], jawHeight, head.size[2]],
+  }
+  return [...parts.map((part) => part.id === 'head' || part.role === 'eye'
+    ? { ...part, center: [part.center[0] + offsetX, part.center[1] + offsetY, part.center[2]] as const }
+    : part), jaw]
+}
+
 const planCatalogEntityVisual = (
   entity: RenderEntity,
   facingRadians: number,
@@ -686,7 +708,7 @@ const planDefaultEntityVisual = (
   }
   return Result.map(mobVisual, (visual) => ({
     facingRadians,
-    parts: visual.parts,
+    parts: entity.kind === 'enderman' && entity.endermanState?.angry === true ? angryEndermanParts(visual.parts) : visual.parts,
     position: entity.feetPosition,
   }))
 }
