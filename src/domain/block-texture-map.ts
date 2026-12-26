@@ -707,8 +707,8 @@ export const quadTileForLookup = (blockNameOf: BlockNameLookup): QuadTileLookup 
   return (quad) => {
     const role = orientedFaceRole(blockNameOf, quad)
     if ('kind' in quad && quad.kind === 'redstoneWire' && blockNameOf(quad.blockId) === 'redstone_wire') {
-      const power = quad.blockState?.power
-      const tile = power === undefined ? undefined : BLOCK_TEXTURE_VARIANTS['redstone_wire']?.[power]
+      const power = quad.blockState?.power ?? 0
+      const tile = BLOCK_TEXTURE_VARIANTS['redstone_wire']?.[power]
       return tile === undefined
         ? Result.fail(lookupFailure('redstone_wire', role, 'missing-texture-variant'))
         : Result.succeed(tile)
