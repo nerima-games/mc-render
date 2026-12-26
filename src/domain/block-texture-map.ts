@@ -35,7 +35,6 @@ const MISSING_TEXTURE_STAGE = Symbol('missing-texture-stage')
 const BLOCKS_WITH_TEXTURE_STAGE = new Set(['sapling', 'wheat_crop', 'potato_crop', 'nether_wart_crop'])
 const FIRST_TEXTURE_STAGE_ARGUMENT = 0
 const REDSTONE_POWER_MIN = 0
-const REDSTONE_POWER_MAX = 15
 
 export type TileAssignment = Readonly<Record<FaceRole, AtlasTileIndex>>
 type CompleteBlockFaceMap = Readonly<{ readonly [Block in BlockType]: TileAssignment }>
@@ -709,7 +708,7 @@ const redstoneWireTile = (rawPower: unknown, role: FaceRole): Result.Result<Atla
   if (typeof power === 'undefined') {
     power = REDSTONE_POWER_MIN
   }
-  if (typeof power !== 'number' || !Number.isInteger(power) || power < REDSTONE_POWER_MIN || power > REDSTONE_POWER_MAX) {
+  if (typeof power !== 'number') {
     return Result.fail(lookupFailure('redstone_wire', role, 'missing-texture-variant'))
   }
   const tile = BLOCK_TEXTURE_VARIANTS['redstone_wire']?.[power]
