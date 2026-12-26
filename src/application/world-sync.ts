@@ -32,7 +32,7 @@
  * drain per frame re-meshes it once per frame, which is the most often anything
  * can be seen. The batch is the unit of work because the frame is.
  */
-import { BLOCK_IDS, type BlockId, type ChunkCoord, chunkCoord, propertyOfBlockId } from '@nerima-games/mc-kernel'
+import { BLOCK_IDS, type BlockId, type ChunkCoord, blockTypeOfId, chunkCoord, propertyOfBlockId } from '@nerima-games/mc-kernel'
 import {
   type BlockShapeQuad,
   type CrossPlantQuad,
@@ -48,7 +48,7 @@ import {
   buildFluidGeometry,
   combineChunkGeometry,
 } from '../domain/chunk-geometry.js'
-import type { BlockTextureLookupError, QuadTileLookup } from '../domain/block-texture-map.js'
+import { BLOCK_TEXTURE_ALPHA_MODES, type BlockTextureLookupError, type QuadTileLookup } from '../domain/block-texture-map.js'
 import { CHUNK_SIZE, meshChunk } from '@nerima-games/mc-meshing'
 import { type ChunkGeometryUpdate, type ChunkKey, type WorldRenderer } from './world-renderer.js'
 import { type ChunkMeshInfo, type ChunkMeshStatistics, chunkMeshStatistics } from '../domain/chunk-mesh-statistics.js'
@@ -205,6 +205,21 @@ export const chunkOrigin = (chunk: ChunkRef): readonly [number, number] => [
   chunk.cz * CHUNK_SIZE,
 ]
 
+const CUTOUT_SPECIAL_IDS: ReadonlySet<BlockId> = new Set(BLOCK_IDS.filter((blockId) => {
+  const blockType = blockTypeOfId(blockId)
+  return Result.isSuccess(blockType) && BLOCK_TEXTURE_ALPHA_MODES[blockType.success] === 'cutout'
+}))
+
+const splitSpecialBlocks = (quads: ReadonlyArray<SpecialBlockQuad>) => {
+  const opaque: Array<SpecialBlockQuad> = []
+  const cutout: Array<SpecialBlockQuad> = []
+  for (const quad of quads) {
+    if (CUTOUT_SPECIAL_IDS.has(quad.blockId)) cutout.push(quad)
+    else opaque.push(quad)
+  }
+  return { opaque, cutout }
+}
+
 const buildChunkLayerGeometryBuffers = ({
   blockShapes,
   chunk,
@@ -229,14 +244,16 @@ const buildChunkLayerGeometryBuffers = ({
   readonly waterFluids: ReadonlyArray<FluidQuad>
 }): ChunkLayerGeometryBuffers => {
   const [originX, originZ] = chunkOrigin(chunk)
+  const special = splitSpecialBlocks(specialBlocks)
   return {
     buffers: combineChunkGeometry(
       sealed(renderLayers.opaque, buildChunkGeometry(renderLayers.opaque, originX, originZ, color, tile)),
-      buildBlockShapeGeometry([...blockShapes, ...specialBlocks], originX, originZ, color, tile),
+      buildBlockShapeGeometry([...blockShapes, ...special.opaque], originX, originZ, color, tile),
     ),
     cutoutBuffers: combineChunkGeometry(
       sealed(renderLayers.cutout, buildChunkGeometry(renderLayers.cutout, originX, originZ, color, tile)),
       buildCrossPlantGeometry(crossPlants, originX, originZ, color, tile),
+      buildBlockShapeGeometry(special.cutout, originX, originZ, color, tile),
     ),
     transparentSolidBuffers: combineChunkGeometry(
       buildChunkGeometry(renderLayers.transparentSolid, originX, originZ, color, tile),
@@ -273,11 +290,13 @@ const buildChunkLayerGeometryBuffersWithLookup = ({
   readonly waterFluids: ReadonlyArray<FluidQuad>
 }): Result.Result<ChunkLayerGeometryBuffers, BlockTextureLookupError> => {
   const [originX, originZ] = chunkOrigin(chunk)
+  const special = splitSpecialBlocks(specialBlocks)
   return Result.map(
     Result.all({
-      blockShapes: buildBlockShapeGeometry([...blockShapes, ...specialBlocks], originX, originZ, color, {
+      blockShapes: buildBlockShapeGeometry([...blockShapes, ...special.opaque], originX, originZ, color, {
         resolve: tileLookup,
       }),
+      cutoutSpecial: buildBlockShapeGeometry(special.cutout, originX, originZ, color, { resolve: tileLookup }),
       crossPlants: buildCrossPlantGeometry(crossPlants, originX, originZ, color, { resolve: tileLookup }),
       cutout: buildChunkGeometry(renderLayers.cutout, originX, originZ, color, { resolve: tileLookup }),
       opaque: buildChunkGeometry(renderLayers.opaque, originX, originZ, color, { resolve: tileLookup }),
@@ -288,9 +307,9 @@ const buildChunkLayerGeometryBuffersWithLookup = ({
       water: buildChunkGeometry(renderLayers.water, originX, originZ, color, { resolve: tileLookup }),
       waterFluids: buildFluidGeometry(waterFluids, originX, originZ, color, { resolve: tileLookup }),
     }),
-    ({ blockShapes: shapes, crossPlants: plants, cutout, opaque, transparent, transparentFluids: transparentFluidGeometry, water, waterFluids: waterFluidGeometry }) => ({
+    ({ blockShapes: shapes, crossPlants: plants, cutout, cutoutSpecial, opaque, transparent, transparentFluids: transparentFluidGeometry, water, waterFluids: waterFluidGeometry }) => ({
       buffers: combineChunkGeometry(sealed(renderLayers.opaque, opaque), shapes),
-      cutoutBuffers: combineChunkGeometry(sealed(renderLayers.cutout, cutout), plants),
+      cutoutBuffers: combineChunkGeometry(sealed(renderLayers.cutout, cutout), plants, cutoutSpecial),
       transparentSolidBuffers: combineChunkGeometry(transparent, transparentFluidGeometry),
       waterBuffers: combineChunkGeometry(water, waterFluidGeometry),
     }),

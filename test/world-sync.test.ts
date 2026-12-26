@@ -126,13 +126,14 @@ describe('chunkOrigin', () => {
 describe('syncWorld', () => {
   it.effect('routes cutout special faces separately from opaque special faces', () =>
     Effect.gen(function* () {
+      const kinds = { end_rod: 'blockModel', redstone_torch: 'blockModel', redstone_wire: 'redstoneWire', stone_button: 'stoneButton' } as const
       const faces: ReadonlyArray<SpecialBlockQuad> = (['end_rod', 'redstone_torch', 'redstone_wire', 'stone_button'] as const).map((name) => ({
         blockId: Option.getOrThrow(blockIdOf(name)),
-        kind: name === 'redstone_wire' ? 'redstoneWire' as const : name === 'stone_button' ? 'stoneButton' as const : 'blockModel' as const,
+        kind: kinds[name],
         direction: 'zPos' as const, nx: 0, ny: 0, nz: 1, role: 'side' as const,
         vertices: [[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0]] as const,
       } as const))
-      for (const lookup of [false, true]) {
+      for (const options of [{}, { tileLookup: quadTileForLookup(blockNameFromKernel) }]) {
         const updates: Array<ChunkGeometryUpdate> = []
         const renderer = {
           removeChunk: () => Effect.void,
@@ -143,7 +144,7 @@ describe('syncWorld', () => {
           specialBlocks: faces,
           renderLayers: { opaque: [], cutout: [], transparentSolid: [], water: [] },
         })
-        yield* syncWorld(renderer, source, () => Effect.succeed(mesh), lookup ? { tileLookup: quadTileForLookup(blockNameFromKernel) } : {})
+        yield* syncWorld(renderer, source, () => Effect.succeed(mesh), options)
         expect(updates[0]?.buffers.quadCount).toBe(1)
         expect(updates[0]?.cutoutBuffers?.quadCount).toBe(3)
       }
