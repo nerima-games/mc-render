@@ -878,7 +878,8 @@ describe('attachChunkStoreRenderer', () => {
         getLight: () => Effect.succeed({ _tag: 'Light', block: 15, sky: 15 }),
         subscribeDirty: Effect.succeed({
           drain: Effect.sync(() => {
-            const changed = first ? coords : []
+            const changed: Array<ChunkCoord> = []
+            if (first) { changed.push(...coords) }
             first = false
             return { changed, removed: [] }
           }),

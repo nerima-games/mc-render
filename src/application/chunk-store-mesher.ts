@@ -36,8 +36,8 @@ import {
   type ChunkMesher,
   type ChunkMesherError,
   type DirtySubscriptionStore,
-  type SyncOptions,
   type StagedChunkMesh,
+  type SyncOptions,
   type WorkerPreparation,
   type WorldRendererAttachment,
   attachWorldRenderer,
@@ -523,14 +523,12 @@ const makeMeshedLodTracker = (options: ChunkStoreMeshingOptions): MeshedLodTrack
     ) {
       return Result.succeed([])
     }
-    const changed = computeLodRefresh({ cameraChunk, meshedLods, reconciledCameraChunk, renderDistance: distance })
-    if (Result.isFailure(changed)) {
-      return Result.fail(changed.failure)
-    }
-    reconciledCameraChunk = changed.success.reconciled
-    pendingCameraChunk = changed.success.pending
-    if (changed.success.pending === undefined) { reconciledDistance = distance }
-    return Result.succeed(changed.success.changed)
+    return Result.map(computeLodRefresh({ cameraChunk, meshedLods, reconciledCameraChunk, renderDistance: distance }), (changed) => {
+      reconciledCameraChunk = changed.reconciled
+      pendingCameraChunk = changed.pending
+      if (changed.pending === undefined) { reconciledDistance = distance }
+      return changed.changed
+    })
     }
   }
   return { refresh, remember, remove: (coord) => { meshedLods.delete(`${coord.cx},${coord.cz}`) } }
@@ -632,10 +630,10 @@ const withWorkerPipeline = (mesher: ChunkMesher, context: WorkerPipelineContext)
     readonly remesh: ChunkRemesh
   }): StagedChunkMesh => {
     const mesh = Object.assign(assembleWorldgenMesh(input, config, layers), { info: { lod, remesh } })
-    return { mesh, commit: () => {
+    return { commit: () => {
       if (lod === LOD_FINEST) { cache?.remember(coord, input, layers) } else { cache?.forget(coord) }
       lodTracker.remember(coord, lod, mesh)
-    } }
+    }, mesh }
   }
   const prepareWorkerInput = (coord: ChunkCoord) => Effect.gen(function* () {
     const worldgenInput = yield* readWorldgenMeshingInput({ coord, store })
@@ -650,14 +648,14 @@ const withWorkerPipeline = (mesher: ChunkMesher, context: WorkerPipelineContext)
     if (prepared.lod !== LOD_FINEST) { return { _tag: 'full' as const } }
     const result = yield* Effect.fromResult(cache.remesh(coord, prepared.input, config))
     if (result === undefined) { return { _tag: 'full' as const } }
-    return { _tag: 'prepared' as const, value: stagedMesh({ coord, input: prepared.input, lod: prepared.lod, layers: result.layers, remesh: { kind: 'partial', region: result.region } }) }
+    return { _tag: 'prepared' as const, value: stagedMesh({ coord, input: prepared.input, layers: result.layers, lod: prepared.lod, remesh: { kind: 'partial', region: result.region } }) }
   })
   const full = (coord: ChunkCoord): Effect.Effect<WorkerPreparation, ChunkMesherError> => Effect.gen(function* () {
     const prepared = yield* prepareWorkerInput(coord)
     if (prepared === undefined) { return { _tag: 'absent' as const } }
     const layers = yield* meshLayers(prepared.input, prepared.lod, coord)
     if (layers === undefined) { return { _tag: 'cancelled' as const } }
-    return { _tag: 'prepared' as const, value: stagedMesh({ coord, input: prepared.input, lod: prepared.lod, layers, remesh: { kind: 'full' } }) }
+    return { _tag: 'prepared' as const, value: stagedMesh({ coord, input: prepared.input, layers, lod: prepared.lod, remesh: { kind: 'full' } }) }
   })
   return Object.assign(mesher, { workerPipeline: { full, partial } })
 }

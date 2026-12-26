@@ -693,7 +693,10 @@ describe('attachWorldRenderer', () => {
       })
       const store = { subscribeDirty: Effect.succeed({ ...source, unsubscribe: Effect.void }) }
       const attachment = yield* attachWorldRenderer(renderer, store, mesher)
-      for (let frame = 0; frame < 20 && commits === 0; frame += 1) { yield* attachment.update }
+      for (let frame = 0; frame < 20; frame += 1) {
+        yield* attachment.update
+        if (commits > 0) { break }
+      }
       expect(attempts).toBe(2)
       expect(commits).toBe(1)
       expect(yield* renderer.chunkKeys).toStrictEqual([chunkKeyOf(chunk)])
