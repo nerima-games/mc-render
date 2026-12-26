@@ -656,10 +656,12 @@ const renderNetherWart: PatternRenderer = ({ growthStage, set }) => {
   const top = 10 - Math.round(progress * 6)
   for (let y = top; y < 16; y += 1) {
     const row = y - top
-    if (row % 4 !== 3) {
-      const left = 1 + Math.floor(row / 4) % 2
-      for (let x = left; x < left + 12; x += 1) {
-        if ((x - left) % 4 !== 3) {
+    if (row % 4 !== 3 || y === 15) {
+      const left = Math.floor(row / 4) % 2
+      for (let x = left; x < left + 15; x += 1) {
+        const column = x - left
+        const clippedCorner = row % 4 === 0 && column % 4 === 0 && (Math.floor(column / 4) + Math.floor(row / 4)) % 2 === 0
+        if (column % 4 !== 3 && !clippedCorner) {
           set(x, y, (x + y) % 7 === 0 ? 2 : 1)
         }
       }
