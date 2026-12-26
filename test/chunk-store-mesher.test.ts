@@ -17,7 +17,6 @@ import { LightQueueUnderflowError, type Chunk, type ReadonlyChunk } from '@nerim
 import { emptyBlocks, setBlockAt } from '@nerima-games/mc-worldgen/testing'
 import { Effect, Option, Ref, Result, Schema } from 'effect'
 import {
-  ChunkMeshingWorkerFailureSchema,
   decodeChunkMeshingWorkerRequest,
   processChunkMeshingWorkerRequest,
   type ChunkMeshingWorkerPayload,
@@ -36,7 +35,6 @@ import {
 import {
   type JobOutcome,
   type WorkerPool,
-  WorkerPoolFailureSchema,
   type WorkerPoolFailure,
 } from '../src/application/worker-pool'
 import { startMeshingWorkerPool } from '../src/application/meshing-worker-pool.js'
@@ -219,6 +217,35 @@ const makeStructuredCloneWorker = (): StructuredCloneWorker => {
 }
 
 describe('makeChunkStoreMesher', () => {
+  it.effect('refreshes LOD when render distance changes without camera movement', () =>
+    Effect.gen(function* () {
+      const resident = chunk(2, 0, [[1, 20, 1, 2]])
+      let distance = RenderDistanceChunks(4)
+      const mesher = makeChunkStoreMesher(storeOf(resident), KERNEL_MESH_CONFIG, {
+        cameraChunk: () => chunkCoord(0, 0),
+        renderDistance: () => distance,
+      })
+      expect((yield* mesher(resident.coord))?.info?.lod).toBe(1)
+      expect(mesher.refreshLod?.()).toStrictEqual(Result.succeed([]))
+      distance = RenderDistanceChunks(8)
+      expect(mesher.refreshLod?.()).toStrictEqual(Result.succeed([resident.coord]))
+      expect((yield* mesher(resident.coord))?.info?.lod).toBe(0)
+    }),
+  )
+  it.effect('meshes locally when a worker job fails', () =>
+    Effect.gen(function* () {
+      const resident = chunk(0, 0, [[1, 20, 1, 2]])
+      const store = storeOf(resident)
+      const expected = yield* makeChunkStoreMesher(store)(resident.coord)
+      const workerFailure: WorkerPoolFailure = { _tag: 'WorkerPoolFailure', reason: 'worker-failed' }
+      const mesher = makeChunkStoreMesher(store, KERNEL_MESH_CONFIG, {
+        workerPool: workerPoolWithOutcome({ _tag: 'failed', error: workerFailure }),
+      })
+      const actual = yield* Effect.result(mesher(resident.coord))
+      expect(Result.isSuccess(actual)).toBe(true)
+      if (Result.isSuccess(actual)) { expect(actual.success).toStrictEqual(expected) }
+    }),
+  )
   it.effect('returns undefined when the requested chunk is not resident', () =>
     Effect.gen(function* () {
       const quads = yield* makeChunkStoreMesher(storeOf())(chunkCoord(0, 0))
@@ -312,7 +339,7 @@ describe('makeChunkStoreMesher', () => {
     }),
   )
 
-  it.effect('keeps cancellation and both worker failure layers distinct', () =>
+  it.effect('keeps cancellation distinct and recovers from both worker failure layers', () =>
     Effect.gen(function* () {
       const resident = chunk(0, 0, [])
       const requested = chunkCoord(0, 0)
@@ -345,12 +372,8 @@ describe('makeChunkStoreMesher', () => {
       const poolFailedMesher = makeChunkStoreMesher(storeOf(resident), KERNEL_MESH_CONFIG, {
         workerPool: workerPoolWithOutcome({ _tag: 'failed', error: workerFailure }),
       })
-      const poolFailure = yield* Effect.result(poolFailedMesher(requested))
-      expect(Result.isFailure(poolFailure)).toBe(true)
-      if (Result.isFailure(poolFailure)) {
-        expect(poolFailure.failure).toStrictEqual(workerFailure)
-        expect(Result.isSuccess(Schema.decodeUnknownResult(WorkerPoolFailureSchema)(poolFailure.failure))).toBe(true)
-      }
+      const localMesh = yield* makeChunkStoreMesher(storeOf(resident))(requested)
+      expect(yield* poolFailedMesher(requested)).toStrictEqual(localMesh)
 
       const meshingFailure = { _tag: 'ChunkMeshingWorkerFailure', reason: 'mesh-failed' } as const
       const resultFailedMesher = makeChunkStoreMesher(storeOf(resident), KERNEL_MESH_CONFIG, {
@@ -359,13 +382,7 @@ describe('makeChunkStoreMesher', () => {
           result: { _tag: 'failed', error: meshingFailure },
         }),
       })
-      const meshFailure = yield* Effect.result(resultFailedMesher(requested))
-      expect(Result.isFailure(meshFailure)).toBe(true)
-      if (Result.isFailure(meshFailure)) {
-        expect(meshFailure.failure).toStrictEqual(meshingFailure)
-        expect(Result.isSuccess(Schema.decodeUnknownResult(ChunkMeshingWorkerFailureSchema)(meshFailure.failure)))
-          .toBe(true)
-      }
+      expect(yield* resultFailedMesher(requested)).toStrictEqual(localMesh)
     }),
   )
 
@@ -487,6 +504,20 @@ describe('makeChunkStoreMesher', () => {
           expected: resident.blocks.length,
         })
       }
+    }),
+  )
+
+  it.effect('reports the local meshing error when the worker and fallback both fail', () =>
+    Effect.gen(function* () {
+      const resident = chunk(0, 0, [])
+      const shortChunk = { ...resident, blocks: resident.blocks.subarray(0, resident.blocks.length - 1) }
+      const failure: WorkerPoolFailure = { _tag: 'WorkerPoolFailure', reason: 'worker-failed' }
+      const mesher = makeChunkStoreMesher(storeOf(shortChunk), KERNEL_MESH_CONFIG, {
+        workerPool: workerPoolWithOutcome({ _tag: 'failed', error: failure }),
+      })
+      const result = yield* Effect.result(mesher(shortChunk.coord))
+      expect(Result.isFailure(result)).toBe(true)
+      if (Result.isFailure(result)) { expect(result.failure).toMatchObject({ _tag: 'InvalidChunkBlocksLength' }) }
     }),
   )
 
@@ -785,6 +816,126 @@ describe('blockNameFromKernel', () => {
 })
 
 describe('attachChunkStoreRenderer', () => {
+  it.effect('rechecks LOD after distance changes again while a worker is busy', () =>
+    Effect.gen(function* () {
+      const renderer = yield* makeWorldRenderer(makeFakeThree(), FAKE_CANVAS, VIEWPORT)
+      const resident = chunk(2, 0, [])
+      const batches = yield* Ref.make<ReadonlyArray<{ readonly changed: ReadonlyArray<ChunkCoord>; readonly removed: ReadonlyArray<ChunkCoord> }>>([
+        { changed: [resident.coord], removed: [] },
+      ])
+      const store: RendererChunkStore = {
+        peek: () => Effect.succeed(resident),
+        neighbours: () => Effect.succeed({}),
+        getLight: () => Effect.succeed({ _tag: 'Light', block: 15, sky: 15 }),
+        subscribeDirty: Effect.succeed({
+          drain: Ref.modify(batches, ([next, ...rest]) => [next ?? { changed: [], removed: [] }, rest]),
+          unsubscribe: Effect.void,
+        }),
+      }
+      let distance = RenderDistanceChunks(4)
+      const submitted: Array<number> = []
+      const pending: { finish?: () => void } = {}
+      const workerPool: Pick<WorkerPool<ChunkMeshingWorkerPayload, ChunkMeshingWorkerResult>, 'cancel' | 'concurrency' | 'submit'> = {
+        cancel: () => Effect.succeed(0),
+        concurrency: workerCount(1),
+        submit: (_key, payload) => {
+          submitted.push(payload.lod)
+          if (submitted.length === 2) {
+            return Effect.promise(() => new Promise((resolve) => {
+              pending.finish = () => resolve({ _tag: 'completed', result: { _tag: 'meshed', layers: emptyLayers } })
+            }))
+          }
+          return Effect.succeed({ _tag: 'completed', result: { _tag: 'meshed', layers: emptyLayers } })
+        },
+      }
+      const attachment = yield* attachChunkStoreRenderer(renderer, store, { cameraChunk: () => chunkCoord(0, 0), renderDistance: () => distance, workerPool })
+      for (let frame = 0; frame < 20 && (yield* attachment.chunkStatistics(resident.coord))?.lod !== 1; frame += 1) { yield* attachment.update }
+      expect((yield* attachment.chunkStatistics(resident.coord))?.lod).toBe(1)
+      distance = RenderDistanceChunks(8)
+      for (let frame = 0; frame < 20 && pending.finish === undefined; frame += 1) { yield* attachment.update }
+      expect(pending.finish).toBeDefined()
+      distance = RenderDistanceChunks(4)
+      yield* attachment.update
+      pending.finish?.()
+      for (let turn = 0; turn < 20; turn += 1) { yield* Effect.yieldNow }
+      for (let frame = 0; frame < 20 && submitted.length < 3; frame += 1) { yield* attachment.update }
+      for (let frame = 0; frame < 20 && (yield* attachment.chunkStatistics(resident.coord))?.lod !== 1; frame += 1) { yield* attachment.update }
+      expect(submitted).toStrictEqual([1, 0, 1])
+      expect((yield* attachment.chunkStatistics(resident.coord))?.lod).toBe(1)
+      yield* attachment.detach
+      yield* renderer.dispose
+    }),
+  )
+  it.effect('eventually renders all 1089 chunks from one dirty batch', () =>
+    Effect.gen(function* () {
+      const renderer = yield* makeWorldRenderer(makeFakeThree(), FAKE_CANVAS, VIEWPORT)
+      const coords = Array.from({ length: 1089 }, (_, index) => chunkCoord(index % 33 - 16, Math.floor(index / 33) - 16))
+      const resident = chunk(0, 0, [])
+      let first = true
+      const store: RendererChunkStore = {
+        peek: (coord) => Effect.succeed({ ...resident, coord }),
+        neighbours: () => Effect.succeed({}),
+        getLight: () => Effect.succeed({ _tag: 'Light', block: 15, sky: 15 }),
+        subscribeDirty: Effect.succeed({
+          drain: Effect.sync(() => {
+            const changed: Array<ChunkCoord> = []
+            if (first) { changed.push(...coords) }
+            first = false
+            return { changed, removed: [] }
+          }),
+          unsubscribe: Effect.void,
+        }),
+      }
+      const workerPool = workerPoolWithOutcome({ _tag: 'completed', result: { _tag: 'meshed', layers: emptyLayers } })
+      const attachment = yield* attachChunkStoreRenderer(renderer, store, { workerPool })
+      for (let frame = 0; frame < 1100; frame += 1) {
+        yield* attachment.update
+        if ((yield* renderer.chunkKeys).length === coords.length) { break }
+      }
+      expect(yield* renderer.chunkKeys).toHaveLength(1089)
+      yield* attachment.detach
+      yield* renderer.dispose
+    }),
+  )
+  it.effect('returns from update while a worker is still meshing', () =>
+    Effect.gen(function* () {
+      const renderer = yield* makeWorldRenderer(makeFakeThree(), FAKE_CANVAS, VIEWPORT)
+      const resident = chunk(0, 0, [[1, 20, 1, 2]])
+      let changed = true
+      const pending: { finish?: () => void } = {}
+      let returned = false
+      const workerPool: Pick<WorkerPool<ChunkMeshingWorkerPayload, ChunkMeshingWorkerResult>, 'cancel' | 'concurrency' | 'submit'> = {
+        cancel: () => Effect.succeed(0),
+        concurrency: workerCount(1),
+        submit: () => Effect.promise(() => new Promise((resolve) => {
+          pending.finish = () => resolve({ _tag: 'completed', result: { _tag: 'meshed', layers: emptyLayers } })
+        })),
+      }
+      const store: RendererChunkStore = {
+        peek: () => Effect.succeed(resident),
+        neighbours: () => Effect.succeed({}),
+        getLight: () => Effect.succeed({ _tag: 'Light', block: 15, sky: 15 }),
+        subscribeDirty: Effect.succeed({
+          drain: Effect.sync(() => {
+            const chunks = []
+            if (changed) { chunks.push(resident.coord) }
+            changed = false
+            return { changed: chunks, removed: [] }
+          }),
+          unsubscribe: Effect.void,
+        }),
+      }
+      const attachment = yield* attachChunkStoreRenderer(renderer, store, { workerPool })
+      yield* Effect.forkChild(attachment.update.pipe(Effect.tap(() => Effect.sync(() => { returned = true }))))
+      for (let turn = 0; turn < 20; turn += 1) { yield* Effect.yieldNow }
+      expect(pending.finish).toBeDefined()
+      const returnedBeforeWorker = returned
+      pending.finish?.()
+      expect(returnedBeforeWorker).toBe(true)
+      yield* attachment.detach
+      yield* renderer.dispose
+    }),
+  )
   it.effect('uploads stage-selected crop atlas tiles through the attached renderer', () =>
     Effect.gen(function* () {
       const three = makeFakeThree()
@@ -818,6 +969,7 @@ describe('attachChunkStoreRenderer', () => {
         workerPool: pool,
       })
       yield* attachment.update
+      for (let frame = 0; frame < 20 && (yield* renderer.chunkKeys).length === 0; frame += 1) { yield* attachment.update }
       const renderedVertexTiles = three.geometries().flatMap((geometry) => {
         const tileAttribute = geometry.attributes.get('tileIndex')
         const positionAttribute = geometry.attributes.get('position')
@@ -1061,9 +1213,9 @@ describe('attachChunkStoreRenderer', () => {
       })
 
       yield* attachment.update
+      for (let frame = 0; frame < 20 && (yield* renderer.chunkKeys).length < residentChunks.length; frame += 1) { yield* attachment.update }
       cameraChunk = chunkCoord(1, 0)
-      yield* attachment.update
-      yield* attachment.update
+      for (let frame = 0; frame < 20 && submissions.length < 6; frame += 1) { yield* attachment.update }
 
       expect(submissions).toStrictEqual([
         ['0,0', 0],
@@ -1078,7 +1230,7 @@ describe('attachChunkStoreRenderer', () => {
     }),
   )
 
-  it.effect('retries a camera-driven LOD update after the first worker mesh fails', () =>
+  it.effect('falls back locally when a camera-driven worker mesh fails', () =>
     Effect.gen(function* () {
       const three = makeFakeThree()
       const renderer = yield* makeWorldRenderer(three, FAKE_CANVAS, VIEWPORT)
@@ -1121,21 +1273,11 @@ describe('attachChunkStoreRenderer', () => {
       })
 
       yield* attachment.update
+      for (let frame = 0; frame < 20 && (yield* attachment.chunkStatistics(resident.coord))?.lod !== 1; frame += 1) { yield* attachment.update }
       cameraChunk = chunkCoord(1, 0)
-      const firstRefresh = yield* attachment.update
-      const firstFaults = yield* attachment.drainFaults
-      expect(firstRefresh).toStrictEqual({ deferred: 0, meshed: 0, removed: 0 })
-      expect(firstFaults).toStrictEqual([{
-        _tag: 'ChunkRenderFault',
-        chunk: chunkCoord(2, 0),
-        error: workerFailure,
-        occurrences: 1,
-      }])
-      yield* attachment.update
-
-      expect(submittedLods).toStrictEqual([1, 0, 0])
-      yield* attachment.update
-      expect(submittedLods).toStrictEqual([1, 0, 0])
+      for (let frame = 0; frame < 20 && (yield* attachment.chunkStatistics(resident.coord))?.lod !== 0; frame += 1) { yield* attachment.update }
+      expect((yield* attachment.chunkStatistics(resident.coord))?.lod).toBe(0)
+      expect(submittedLods).toStrictEqual([1, 0])
       expect(yield* attachment.drainFaults).toStrictEqual([])
       yield* attachment.detach
       yield* renderer.dispose

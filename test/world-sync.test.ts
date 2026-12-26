@@ -38,6 +38,8 @@ import {
   makeBudgetedDirtySource,
   syncWorld,
   type ChunkRef,
+  type ChunkMesher,
+  type WorkerPreparation,
   type DirtyBatch,
   type DirtySource,
   type BudgetedDirtySourceInputError,
@@ -638,6 +640,146 @@ describe('syncWorld', () => {
 })
 
 describe('attachWorldRenderer', () => {
+  it.effect('interrupts detached worker fibers when the mesher has no cancel hook', () =>
+    Effect.gen(function* () {
+      const renderer = yield* makeWorldRenderer(makeFakeThree(), FAKE_CANVAS, VIEWPORT)
+      const source = yield* scriptedSource([{ changed: [chunkCoord(0, 0)], removed: [] }])
+      let interrupted = false
+      const mesher: ChunkMesher = Object.assign(() => Effect.succeed([quad()]), {
+        concurrency: workerCount(1),
+        workerPipeline: {
+          full: () => Effect.never.pipe(Effect.ensuring(Effect.sync(() => { interrupted = true }))),
+          partial: () => Effect.succeed({ _tag: 'full' as const }),
+        },
+      })
+      const store = { subscribeDirty: Effect.succeed({ ...source, unsubscribe: Effect.void }) }
+      const attachment = yield* attachWorldRenderer(renderer, store, mesher)
+      yield* attachment.update
+      yield* attachment.detach
+      expect(interrupted).toBe(true)
+      yield* renderer.dispose
+    }),
+  )
+
+  it.effect('limits in-flight worker work and starts queued chunks after completion', () =>
+    Effect.gen(function* () {
+      const renderer = yield* makeWorldRenderer(makeFakeThree(), FAKE_CANVAS, VIEWPORT)
+      const chunks = Array.from({ length: 9 }, (_, index) => chunkCoord(index, 0))
+      const source = yield* scriptedSource([{ changed: chunks, removed: [] }])
+      const finishes: Array<() => void> = []
+      const mesher: ChunkMesher = Object.assign(() => Effect.succeed([quad()]), {
+        concurrency: workerCount(2),
+        workerPipeline: {
+          partial: () => Effect.succeed({ _tag: 'full' as const }),
+          full: () => Effect.promise(() => new Promise<WorkerPreparation>((resolve) => {
+            finishes.push(() => resolve({ _tag: 'prepared', value: { mesh: [quad()], commit: () => undefined } }))
+          })),
+        },
+      })
+      const store = { subscribeDirty: Effect.succeed({ ...source, unsubscribe: Effect.void }) }
+      const attachment = yield* attachWorldRenderer(renderer, store, mesher)
+      yield* attachment.update
+      for (let turn = 0; turn < 20; turn += 1) { yield* Effect.yieldNow }
+      expect(finishes).toHaveLength(4)
+      yield* attachment.update
+      expect(finishes).toHaveLength(4)
+      finishes[0]?.()
+      for (let turn = 0; turn < 20; turn += 1) { yield* Effect.yieldNow }
+      yield* attachment.update
+      for (let turn = 0; turn < 20; turn += 1) { yield* Effect.yieldNow }
+      expect(finishes).toHaveLength(5)
+      yield* attachment.detach
+      finishes.forEach((finish) => finish())
+      yield* renderer.dispose
+    }),
+  )
+
+  it.effect('requeues a cancelled worker job while its chunk is resident', () =>
+    Effect.gen(function* () {
+      const renderer = yield* makeWorldRenderer(makeFakeThree(), FAKE_CANVAS, VIEWPORT)
+      const chunk = chunkCoord(0, 0)
+      const source = yield* scriptedSource([{ changed: [chunk], removed: [] }])
+      let attempts = 0
+      let commits = 0
+      const mesher: ChunkMesher = Object.assign(() => Effect.succeed([quad()]), {
+        concurrency: workerCount(1),
+        workerPipeline: {
+          partial: () => Effect.succeed({ _tag: 'full' as const }),
+          full: () => Effect.sync((): WorkerPreparation => {
+            attempts += 1
+            if (attempts === 1) { return { _tag: 'cancelled' } }
+            return { _tag: 'prepared', value: { mesh: [quad()], commit: () => { commits += 1 } } }
+          }),
+        },
+      })
+      const store = { subscribeDirty: Effect.succeed({ ...source, unsubscribe: Effect.void }) }
+      const attachment = yield* attachWorldRenderer(renderer, store, mesher)
+      for (let frame = 0; frame < 20; frame += 1) {
+        yield* attachment.update
+        if (commits > 0) { break }
+      }
+      expect(attempts).toBe(2)
+      expect(commits).toBe(1)
+      expect(yield* renderer.chunkKeys).toStrictEqual([chunkKeyOf(chunk)])
+      yield* attachment.detach
+      yield* renderer.dispose
+    }),
+  )
+
+  it.effect('discards worker results superseded by edits or removal before committing them', () =>
+    Effect.gen(function* () {
+      const renderer = yield* makeWorldRenderer(makeFakeThree(), FAKE_CANVAS, VIEWPORT)
+      const chunk = chunkCoord(0, 0)
+      let batch: DirtyBatch = { changed: [chunk], removed: [] }
+      const completions: Array<() => void> = []
+      const committed: Array<number> = []
+      const mesher: ChunkMesher = Object.assign(() => Effect.succeed([quad()]), {
+        concurrency: workerCount(1),
+        workerPipeline: {
+          partial: () => Effect.succeed({ _tag: 'full' as const }),
+          full: () => Effect.promise(() => new Promise<WorkerPreparation>((resolve) => {
+            const version = completions.length + 1
+            completions.push(() => resolve({ _tag: 'prepared' as const, value: { mesh: [quad()], commit: () => { committed.push(version) } } }))
+          })),
+        },
+      })
+      const store = { subscribeDirty: Effect.succeed({
+        drain: Effect.sync(() => { const current = batch; batch = { changed: [], removed: [] }; return current }),
+        unsubscribe: Effect.void,
+      }) }
+      const attachment = yield* attachWorldRenderer(renderer, store, mesher)
+      yield* attachment.update
+      for (let turn = 0; turn < 20; turn += 1) { yield* Effect.yieldNow }
+      expect(completions).toHaveLength(1)
+      batch = { changed: [chunk], removed: [] }
+      yield* attachment.update
+      completions[0]?.()
+      for (let turn = 0; turn < 20; turn += 1) { yield* Effect.yieldNow }
+      yield* attachment.update
+      for (let turn = 0; turn < 20; turn += 1) { yield* Effect.yieldNow }
+      expect(completions).toHaveLength(2)
+      expect(committed).toStrictEqual([])
+      expect(yield* renderer.chunkKeys).toStrictEqual([])
+      batch = { changed: [], removed: [chunk] }
+      yield* attachment.update
+      completions[1]?.()
+      for (let turn = 0; turn < 20; turn += 1) { yield* Effect.yieldNow }
+      yield* attachment.update
+      expect(committed).toStrictEqual([])
+      expect(yield* renderer.chunkKeys).toStrictEqual([])
+      batch = { changed: [chunk], removed: [] }
+      yield* attachment.update
+      for (let turn = 0; turn < 20; turn += 1) { yield* Effect.yieldNow }
+      expect(completions).toHaveLength(3)
+      completions[2]?.()
+      for (let turn = 0; turn < 20; turn += 1) { yield* Effect.yieldNow }
+      yield* attachment.update
+      expect(committed).toStrictEqual([3])
+      expect(yield* renderer.chunkKeys).toStrictEqual([chunkKeyOf(chunk)])
+      yield* attachment.detach
+      yield* renderer.dispose
+    }),
+  )
   it.effect('updates, removes, and ignores dirty work after detach', () =>
     Effect.gen(function* () {
       const three = makeFakeThree()

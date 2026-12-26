@@ -52,7 +52,7 @@ import type { BlockTextureLookupError, QuadTileLookup } from '../domain/block-te
 import { CHUNK_SIZE, meshChunk } from '@nerima-games/mc-meshing'
 import { type ChunkGeometryUpdate, type ChunkKey, type WorldRenderer } from './world-renderer.js'
 import { type ChunkMeshInfo, type ChunkMeshStatistics, chunkMeshStatistics } from '../domain/chunk-mesh-statistics.js'
-import { Effect, Ref, Result, Schema, Semaphore } from 'effect'
+import { Effect, Fiber, Ref, Result, Schema, Semaphore } from 'effect'
 import { KEEP_SEAMS, type SeamCloser, seamCloserFor } from '../domain/chunk-seams.js'
 import { type LightQueueUnderflowError, chunkKeyOf as worldgenChunkKeyOf } from '@nerima-games/mc-worldgen'
 import type { ChunkMeshingWorkerFailure } from './chunk-meshing-worker.js'
@@ -148,9 +148,17 @@ export type ChunkMesherError = ReturnType<typeof meshChunk> extends Result.Resul
     | WorkerPoolFailure
     | LodInputError
   : never
+export type StagedChunkMesh = Readonly<{ mesh: ChunkMesh; commit: () => void }>
+export type WorkerPreparation =
+  | Readonly<{ _tag: 'absent' | 'cancelled' | 'full' }>
+  | Readonly<{ _tag: 'prepared'; value: StagedChunkMesh }>
 export type ChunkMesher = ((chunk: ChunkRef) => Effect.Effect<ChunkMesh | undefined, ChunkMesherError>) & {
   /** Worker-backed meshers expose their fixed pool width to the frame batcher. */
   readonly concurrency?: WorkerCount
+  readonly workerPipeline?: Readonly<{
+    partial: (chunk: ChunkRef) => Effect.Effect<WorkerPreparation, ChunkMesherError>
+    full: (chunk: ChunkRef) => Effect.Effect<WorkerPreparation, ChunkMesherError>
+  }>
   /** Cancel queued/in-flight work when the corresponding chunk unloads. */
   readonly cancel?: (chunk: ChunkRef) => Effect.Effect<void>
   /** Resident chunks whose cached LOD no longer matches the current camera chunk. */
@@ -620,17 +628,12 @@ type MeshedChunk = Readonly<{
 
 const UNDESCRIBED_MESH: ChunkMeshInfo = { lod: 0, remesh: { kind: 'full' } }
 
-/** Resolve one changed chunk's mesh, if the mesher has it ready. */
-const meshChangedChunk = (
+const geometryForChunk = (
   chunk: ChunkRef,
-  mesher: ChunkMesher,
+  mesh: ChunkMesh,
   options: SyncOptions,
-): Effect.Effect<MeshedChunk | undefined, ChunkMesherError> =>
+): Effect.Effect<MeshedChunk, ChunkMesherError> =>
   Effect.gen(function* () {
-    const mesh = yield* mesher(chunk)
-    if (mesh === undefined) {
-      return undefined
-    }
     const geometryInput = yield* Effect.fromResult(geometryInputForMesh(mesh))
     const info = mesh.info ?? UNDESCRIBED_MESH
     const fluidLayers = splitFluidsByKind(geometryInput.fluids)
@@ -646,6 +649,18 @@ const meshChangedChunk = (
         key: chunkKeyOf(chunk),
       },
     }
+  })
+
+/** Resolve one changed chunk's mesh, if the mesher has it ready. */
+const meshChangedChunk = (
+  chunk: ChunkRef,
+  mesher: ChunkMesher,
+  options: SyncOptions,
+): Effect.Effect<MeshedChunk | undefined, ChunkMesherError> =>
+  Effect.gen(function* () {
+    const mesh = yield* mesher(chunk)
+    if (mesh === undefined) { return undefined }
+    return yield* geometryForChunk(chunk, mesh, options)
   })
 
 /** Remove every chunk in the batch, and count how many. */
@@ -824,6 +839,191 @@ export const syncWorld = (
     return { ...report, faults }
   })
 
+type WorkerJob = Readonly<{ chunk: ChunkRef; generation: number }>
+type WorkerCompletion = WorkerJob & Readonly<{ result: Result.Result<WorkerPreparation, ChunkMesherError> }>
+type WorkerSyncState = {
+  readonly current: Map<ChunkKey, number>
+  readonly pending: Map<ChunkKey, WorkerJob>
+  readonly active: Map<ChunkKey, WorkerJob>
+  readonly completed: Array<WorkerCompletion>
+  readonly fibers: Map<ChunkKey, Fiber.Fiber<void>>
+  readonly limit: number
+  generation: number
+  closed: boolean
+}
+type PreparedUpdate = Readonly<{ chunk: ChunkRef; staged: StagedChunkMesh; geometry: MeshedChunk }>
+
+const WORKER_QUEUE_MULTIPLIER = 2
+
+const makeWorkerSyncState = (concurrency: WorkerCount): WorkerSyncState => ({
+  active: new Map(), closed: false, completed: [], current: new Map(), fibers: new Map(), generation: 0,
+  limit: concurrency * WORKER_QUEUE_MULTIPLIER, pending: new Map(),
+})
+
+const prepareUpdate = (
+  chunk: ChunkRef,
+  staged: StagedChunkMesh,
+  options: SyncOptions,
+  ready: Array<PreparedUpdate>,
+  faults: Array<ChunkMeshingFault>,
+): Effect.Effect<void> => Effect.gen(function* () {
+  const geometry = yield* Effect.result(geometryForChunk(chunk, staged.mesh, options))
+  if (Result.isFailure(geometry)) { faults.push({ chunk, error: geometry.failure }); return }
+  ready.push({ chunk, geometry: geometry.success, staged })
+})
+
+const queuePartialResult = (
+  chunk: ChunkRef,
+  generation: number,
+  partial: WorkerPreparation,
+  state: WorkerSyncState,
+  options: SyncOptions,
+  ready: Array<PreparedUpdate>,
+  faults: Array<ChunkMeshingFault>,
+): Effect.Effect<void> => Effect.gen(function* () {
+  if (partial._tag === 'prepared') { yield* prepareUpdate(chunk, partial.value, options, ready, faults) }
+  if (partial._tag === 'full') { state.pending.set(chunkKeyOf(chunk), { chunk, generation }) }
+})
+
+const queueChangedWorkerChunk = (
+  chunk: ChunkRef,
+  state: WorkerSyncState,
+  pipeline: NonNullable<ChunkMesher['workerPipeline']>,
+  options: SyncOptions,
+  ready: Array<PreparedUpdate>,
+  faults: Array<ChunkMeshingFault>,
+): Effect.Effect<void> => Effect.gen(function* () {
+  const key = chunkKeyOf(chunk)
+  const generation = ++state.generation
+  state.current.set(key, generation)
+  state.pending.delete(key)
+  const partial = yield* Effect.result(pipeline.partial(chunk))
+  if (Result.isFailure(partial)) { faults.push({ chunk, error: partial.failure }); return }
+  yield* queuePartialResult(chunk, generation, partial.success, state, options, ready, faults)
+})
+
+const collectPreparedCompletion = (
+  completion: WorkerCompletion,
+  state: WorkerSyncState,
+  options: SyncOptions,
+  ready: Array<PreparedUpdate>,
+  faults: Array<ChunkMeshingFault>,
+): Effect.Effect<void> => Effect.gen(function* () {
+  const { chunk, generation, result } = completion
+  if (Result.isFailure(result)) { faults.push({ chunk, error: result.failure }); return }
+  if (result.success._tag === 'cancelled') { state.pending.set(chunkKeyOf(chunk), { chunk, generation }); return }
+  if (result.success._tag === 'prepared') { yield* prepareUpdate(chunk, result.success.value, options, ready, faults) }
+})
+
+const collectWorkerCompletion = (
+  completion: WorkerCompletion,
+  state: WorkerSyncState,
+  options: SyncOptions,
+  ready: Array<PreparedUpdate>,
+  faults: Array<ChunkMeshingFault>,
+): Effect.Effect<void> => Effect.gen(function* () {
+  const { chunk, generation } = completion
+  const key = chunkKeyOf(chunk)
+  state.active.delete(key)
+  state.fibers.delete(key)
+  if (state.current.get(key) !== generation) { return }
+  yield* collectPreparedCompletion(completion, state, options, ready, faults)
+})
+
+const startWorkerJobs = (state: WorkerSyncState, pipeline: NonNullable<ChunkMesher['workerPipeline']>): Effect.Effect<void> => Effect.gen(function* () {
+  for (const [key, job] of state.pending) {
+    if (state.active.size >= state.limit) { break }
+    if (!state.active.has(key)) {
+      state.pending.delete(key)
+      state.active.set(key, job)
+      const fiber = yield* Effect.forkDetach(Effect.map(Effect.result(pipeline.full(job.chunk)), (result) => {
+        if (!state.closed) { state.completed.push({ ...job, result }) }
+      }))
+      state.fibers.set(key, fiber)
+    }
+  }
+})
+
+type WorkerFrame = {
+  readonly faults: Array<ChunkMeshingFault>
+  readonly ready: Array<PreparedUpdate>
+  readonly lodFaults: ReadonlyArray<SyncFault>
+  readonly removed: number
+}
+
+const forgetRemovedWorkerChunks = (state: WorkerSyncState, chunks: ReadonlyArray<ChunkRef>): void => {
+  for (const chunk of chunks) {
+    const key = chunkKeyOf(chunk)
+    state.current.delete(key)
+    state.pending.delete(key)
+  }
+}
+
+const collectWorkerCompletions = (
+  state: WorkerSyncState,
+  options: SyncOptions,
+  frame: WorkerFrame,
+): Effect.Effect<void> => Effect.gen(function* () {
+  for (const completion of state.completed.splice(EMPTY_GEOMETRY_COUNT)) {
+    yield* collectWorkerCompletion(completion, state, options, frame.ready, frame.faults)
+  }
+})
+
+const beginWorkerFrame = (
+  renderer: WorldRenderer,
+  source: DirtySource,
+  mesher: ChunkMesher,
+  options: SyncOptions,
+  tracker: ChunkRequestTracker,
+  state: WorkerSyncState,
+  pipeline: NonNullable<ChunkMesher['workerPipeline']>,
+): Effect.Effect<WorkerFrame> => Effect.gen(function* () {
+  const batch = yield* source.drain
+  forgetRemovedWorkerChunks(state, batch.removed)
+  const removed = yield* removeTrackedChunks(renderer, batch.removed, mesher, tracker)
+  const lod = lodRefreshForMesher(mesher)
+  const changed = includeLodChanges(batch.changed, lod.changedChunks.filter((chunk) => {
+    const key = chunkKeyOf(chunk)
+    return !state.active.has(key) && !state.pending.has(key)
+  }))
+  tracker.changed(changed)
+  const frame: WorkerFrame = { faults: [], lodFaults: lod.faults, ready: [], removed }
+  for (const chunk of changed) { yield* queueChangedWorkerChunk(chunk, state, pipeline, options, frame.ready, frame.faults) }
+  return frame
+})
+
+const applyWorkerFrame = (
+  renderer: WorldRenderer,
+  tracker: ChunkRequestTracker,
+  state: WorkerSyncState,
+  frame: WorkerFrame,
+): Effect.Effect<Readonly<{ report: SyncReport; faults: ReadonlyArray<SyncFault> }>> => Effect.gen(function* () {
+  const updates = frame.ready.map(({ geometry }) => geometry.update)
+  yield* renderer.setChunks(updates)
+  for (const { staged } of frame.ready) { staged.commit() }
+  const statistics = new Map(frame.ready.map(({ geometry }) => [geometry.update.key, geometry.statistics]))
+  recordChunkResults(tracker, frame.faults, { statistics, updates })
+  const faults: Array<SyncFault> = [...frame.lodFaults, ...frame.faults]
+  return { faults, report: { deferred: state.pending.size + state.active.size, meshed: updates.length, removed: frame.removed } }
+})
+
+const syncWorkerWorld = (
+  renderer: WorldRenderer,
+  source: DirtySource,
+  mesher: ChunkMesher,
+  options: SyncOptions,
+  tracker: ChunkRequestTracker,
+  state: WorkerSyncState,
+  pipeline: NonNullable<ChunkMesher['workerPipeline']>,
+): Effect.Effect<Readonly<{ report: SyncReport; faults: ReadonlyArray<SyncFault> }>> => Effect.gen(function* () {
+  const frame = yield* beginWorkerFrame(renderer, source, mesher, options, tracker, state, pipeline)
+  yield* collectWorkerCompletions(state, options, frame)
+  yield* startWorkerJobs(state, pipeline)
+  yield* Effect.yieldNow
+  yield* collectWorkerCompletions(state, options, frame)
+  return yield* applyWorkerFrame(renderer, tracker, state, frame)
+})
+
 /** A binary mutex: exactly one permit, so drain/application is atomic with respect to detach. */
 const MUTEX_PERMITS = 1
 
@@ -877,6 +1077,30 @@ const makeRenderFaultQueue = (): Effect.Effect<{
   return { drain, record }
 })
 
+const stopWorkerState = (state: WorkerSyncState, mesher: ChunkMesher): Effect.Effect<void> => Effect.gen(function* () {
+  state.closed = true
+  state.pending.clear()
+  state.current.clear()
+  yield* Effect.forEach(state.active.values(), (job) => mesher.cancel?.(job.chunk) ?? Effect.void)
+  yield* Fiber.interruptAll(state.fibers.values())
+  state.fibers.clear()
+  state.active.clear()
+  state.completed.length = EMPTY_GEOMETRY_COUNT
+})
+
+const makeOptionalWorkerState = (mesher: ChunkMesher): WorkerSyncState | undefined => {
+  if (mesher.workerPipeline !== undefined && mesher.concurrency !== undefined) {
+    return makeWorkerSyncState(mesher.concurrency)
+  }
+  return undefined
+}
+
+const makeSyncContext = (renderer: WorldRenderer, mesher: ChunkMesher, options: SyncOptions) => ({
+  pipeline: mesher.workerPipeline,
+  tracker: makeChunkRequestTracker(renderer, options),
+  workerState: makeOptionalWorkerState(mesher),
+})
+
 /**
  * Attach a renderer to the published mc-worldgen dirty-subscription lifecycle.
  *
@@ -901,32 +1125,39 @@ export const attachWorldRenderer = (
     const isAttached = yield* Ref.make(true)
     const faultQueue = yield* makeRenderFaultQueue()
     const mutex = yield* Semaphore.make(MUTEX_PERMITS)
-    const tracker = makeChunkRequestTracker(renderer, options)
+    const { pipeline, tracker, workerState } = makeSyncContext(renderer, mesher, options)
+
+    const runUpdate = (): Effect.Effect<Readonly<{ report: SyncReport; faults: ReadonlyArray<SyncFault> }>> => {
+      if (workerState !== undefined && pipeline !== undefined) {
+        return syncWorkerWorld(renderer, subscription, mesher, options, tracker, workerState, pipeline)
+      }
+      return syncWorldWithFaults(renderer, subscription, mesher, options, tracker)
+    }
 
     const updateIfAttached = (active: boolean): Effect.Effect<SyncReport> =>
       Effect.gen(function* () {
         if (!active) {
           return EMPTY_SYNC_REPORT
         }
-        const result = yield* syncWorldWithFaults(renderer, subscription, mesher, options, tracker)
+        const result = yield* runUpdate()
         yield* faultQueue.record(result.faults)
         return result.report
       })
 
-    const unsubscribeIfWasAttached = (wasAttached: boolean): Effect.Effect<void> => {
-      if (wasAttached) {
-        return subscription.unsubscribe
-      }
-      return Effect.void
+    const unsubscribeIfWasAttached = (wasAttached: boolean): Effect.Effect<void> => Effect.gen(function* () {
+      if (!wasAttached) { return }
+      if (workerState !== undefined) { yield* stopWorkerState(workerState, mesher) }
+      yield* subscription.unsubscribe
+    })
+
+    return {
+      attached: Ref.get(isAttached),
+      chunkStatistics: (chunk) => Effect.sync(() => tracker.statistics.get(chunkKeyOf(chunk))),
+      detach: mutex.withPermits(MUTEX_PERMITS)(Effect.flatMap(Ref.getAndSet(isAttached, false), unsubscribeIfWasAttached)),
+      drainFaults: faultQueue.drain,
+      observeChunk: (chunk) => observeChunkUpload(renderer, tracker, chunk),
+      update: mutex.withPermits(MUTEX_PERMITS)(Effect.flatMap(Ref.get(isAttached), updateIfAttached)),
     }
-
-    const update = mutex.withPermits(MUTEX_PERMITS)(Effect.flatMap(Ref.get(isAttached), updateIfAttached))
-
-    const detach = mutex.withPermits(MUTEX_PERMITS)(
-      Effect.flatMap(Ref.getAndSet(isAttached, false), unsubscribeIfWasAttached),
-    )
-
-    return { attached: Ref.get(isAttached), chunkStatistics: (chunk) => Effect.sync(() => tracker.statistics.get(chunkKeyOf(chunk))), detach, drainFaults: faultQueue.drain, observeChunk: (chunk) => observeChunkUpload(renderer, tracker, chunk), update }
   })
 
 /**
