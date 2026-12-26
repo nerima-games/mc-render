@@ -127,13 +127,19 @@ describe('syncWorld', () => {
   it.effect('routes cutout special faces separately from opaque special faces', () =>
     Effect.gen(function* () {
       const kinds = { end_rod: 'blockModel', redstone_torch: 'blockModel', redstone_wire: 'redstoneWire', stone_button: 'stoneButton' } as const
-      const faces: ReadonlyArray<SpecialBlockQuad> = (['end_rod', 'redstone_torch', 'redstone_wire', 'stone_button'] as const).map((name) => ({
+      const registered: ReadonlyArray<SpecialBlockQuad> = (['end_rod', 'redstone_torch', 'redstone_wire', 'stone_button'] as const).map((name) => ({
         blockId: Option.getOrThrow(blockIdOf(name)),
         kind: kinds[name],
         direction: 'zPos' as const, nx: 0, ny: 0, nz: 1, role: 'side' as const,
         vertices: [[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0]] as const,
       } as const))
-      for (const options of [{}, { tileLookup: quadTileForLookup(blockNameFromKernel) }]) {
+      const unknown: SpecialBlockQuad = {
+        blockId: blockId(65535), kind: 'blockModel', direction: 'zPos', nx: 0, ny: 0, nz: 1, role: 'side',
+        vertices: [[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0]],
+      }
+      const faces = [...registered, unknown]
+      const tile = (face: GeometryQuad) => face.blockId
+      for (const options of [{ tile }, { tileLookup: (face: GeometryQuad) => Result.succeed(tile(face)) }]) {
         const updates: Array<ChunkGeometryUpdate> = []
         const renderer = {
           removeChunk: () => Effect.void,
@@ -145,8 +151,12 @@ describe('syncWorld', () => {
           renderLayers: { opaque: [], cutout: [], transparentSolid: [], water: [] },
         })
         yield* syncWorld(renderer, source, () => Effect.succeed(mesh), options)
-        expect(updates[0]?.buffers.quadCount).toBe(1)
+        expect(updates[0]?.buffers.quadCount).toBe(2)
         expect(updates[0]?.cutoutBuffers?.quadCount).toBe(3)
+        expect(new Set(updates[0]?.buffers.tileIndices)).toEqual(new Set([Option.getOrThrow(blockIdOf('stone_button')), blockId(65535)]))
+        expect(new Set(updates[0]?.cutoutBuffers?.tileIndices)).toEqual(new Set((['end_rod', 'redstone_torch', 'redstone_wire'] as const).map((name) =>
+          Option.getOrThrow(blockIdOf(name)),
+        )))
       }
     }),
   )
