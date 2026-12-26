@@ -195,7 +195,7 @@
     "redstone_block": {"palette": "redstone-ore", "pattern": "gem", "alpha": "opaque"},
     "lapis_block": {"palette": "lapis-ore", "pattern": "gem", "alpha": "opaque"},
     "emerald_block": {"palette": "emerald-ore", "pattern": "gem", "alpha": "opaque"},
-    "redstone_wire": {"palette": "redstone-circuit", "pattern": "redstone-wire", "alpha": "cutout"},
+    "redstone_wire": {"palette": "redstone-circuit", "pattern": "redstone-wire", "alpha": "cutout", "variants": 16},
     "redstone_torch": {"palette": "redstone-circuit", "pattern": "redstone-torch", "alpha": "cutout"},
     "redstone_wall_torch": {"palette": "redstone-circuit", "pattern": "redstone-torch", "alpha": "cutout"},
     "redstone_lamp": {"palette": "lamp-unlit", "pattern": "machine-panel", "alpha": "opaque"},

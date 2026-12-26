@@ -704,7 +704,17 @@ export const quadTileFromResolver = (resolve: TileIndexLookup): QuadTileLookup =
 
 export const quadTileForLookup = (blockNameOf: BlockNameLookup): QuadTileLookup => {
   const resolve = tileIndexResolver(blockNameOf)
-  return (quad) => quadTileForRole(resolve, quad, orientedFaceRole(blockNameOf, quad))
+  return (quad) => {
+    const role = orientedFaceRole(blockNameOf, quad)
+    if ('kind' in quad && quad.kind === 'redstoneWire' && blockNameOf(quad.blockId) === 'redstone_wire') {
+      const power = quad.blockState?.power
+      const tile = power === undefined ? undefined : BLOCK_TEXTURE_VARIANTS['redstone_wire']?.[power]
+      return tile === undefined
+        ? Result.fail(lookupFailure('redstone_wire', role, 'missing-texture-variant'))
+        : Result.succeed(tile)
+    }
+    return quadTileForRole(resolve, quad, role)
+  }
 }
 
 export const referencedTileIndices = (): ReadonlyArray<AtlasTileIndex> =>

@@ -148,6 +148,24 @@ const RECIPE_GROUPS = ['stone', 'soil-grass', 'wood', 'ore', 'plants', 'liquids'
 const MACHINE_TILE_RANGES: ReadonlyArray<readonly [number, number]> = [[91, 102], [226, 258]]
 
 describe('block texture generation', () => {
+  it('generates sixteen distinct wire colors with an unchanged overlay', () => {
+    const result = artifacts()
+    const variants = result.manifestData.variants['redstone_wire'] ?? []
+    expect(variants).toHaveLength(16)
+    const colors = variants.map((tile) => {
+      const content = tileContent(result.rgba, tile)
+      return Array.from(content.slice(0, 4))
+    })
+    const overlays = variants.map((tile) => {
+      const content = tileContent(result.rgba, tile)
+      return Array.from(content.slice((16 + 1) * 4, (16 + 2) * 4))
+    })
+    expect(new Set(colors.map((color) => color.join(','))).size).toBe(16)
+    expect(new Set(overlays.map((color) => color.join(','))).size).toBe(1)
+    expect(overlays[0]?.[3]).toBe(255)
+    expect(overlays[0]).not.toEqual(colors[0])
+  })
+
   it('produces identical atlas, manifest, and detail PNG bytes for the same recipe input', async () => {
     const first = artifacts()
     const second = await loadAndGenerateBlockTextures()
