@@ -94,11 +94,12 @@
  *     vec2 inTile = fract(vUv);                       // 0..1 within one block
  *     vec2 lo = tile origin + half a texel
  *     vec2 hi = tile origin + tile size - half a texel
- *     texture2D(uAtlas, mix(lo, hi, inTile))
+ *     textureGrad(uAtlas, mix(lo, hi, inTile), dFdx(vUv) * span, dFdy(vUv) * span)
  *
  * so the tile repeats once per block along the merged run, and the half-texel
- * inset keeps the sample inside the tile's own pixels under bilinear filtering
- * and mipmapping. `./texture-atlas.ts`'s header derives that inset at length,
+ * inset keeps the sample inside the tile's own pixels under bilinear filtering.
+ * Explicit gradients from the unwrapped UV prevent the discontinuity in fract
+ * from selecting a smaller mip level at every block boundary. `./texture-atlas.ts`'s header derives that inset at length,
  * including the place the reference cancels it on the far edge by pairing an
  * inset origin with an un-inset span. THIS SHADER DOES NOT REPEAT THAT MISTAKE:
  * `lo` and `hi` are both inset, which is `TILE_UV_SPAN` rather than
@@ -437,7 +438,7 @@ const float TILE_UV_SPAN = ${glslFloat(TILE_UV_SPAN)};
 `
 
 export const chunkFragmentShadeFunction = (): ChunkShaderText => `
-vec4 shadeChunkSurface() {
+vec4 shadeChunkSurface(vec2 uvDx, vec2 uvDy) {
   // Undo the interpolation: every vertex of a quad carries the same index, so
   // the varying is that index up to float error.
   float tile = floor(vTileIndex + 0.5);
@@ -456,7 +457,7 @@ vec4 shadeChunkSurface() {
   vec2 lo = cellOrigin + vec2(TILE_GUTTER_UV + HALF_TEXEL);
   vec2 hi = lo + vec2(TILE_UV_SPAN);
 
-  vec4 texel = texture2D(${CHUNK_SHADER_UNIFORMS.atlas}, mix(lo, hi, inTile));
+  vec4 texel = textureGrad(${CHUNK_SHADER_UNIFORMS.atlas}, mix(lo, hi, inTile), uvDx, uvDy);
   // three defines USE_ALPHATEST only for a material whose alphaTest is above 0.
   // A shader that contains discard loses the early depth test, so the layers
   // that never discard must not compile it.
@@ -496,7 +497,9 @@ vec4 shadeChunkSurface() {
 
 export const chunkFragmentShader = (): string => `${chunkFragmentDeclarations()}${chunkFragmentShadeFunction()}
 void main() {
-  gl_FragColor = shadeChunkSurface();
+  vec2 uvDx = dFdx(vUv) * TILE_UV_SPAN;
+  vec2 uvDy = dFdy(vUv) * TILE_UV_SPAN;
+  gl_FragColor = shadeChunkSurface(uvDx, uvDy);
 }
 `
 

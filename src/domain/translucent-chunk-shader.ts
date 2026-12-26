@@ -75,11 +75,13 @@ varying float vWaterSurface;
 ${chunkFragmentShadeFunction()}
 ${waterFragmentShadeFunction()}
 void main() {
+  vec2 uvDx = dFdx(vUv) * TILE_UV_SPAN;
+  vec2 uvDy = dFdy(vUv) * TILE_UV_SPAN;
   if (vWaterSurface > 0.5) {
     gl_FragColor = shadeWaterSurface();
     return;
   }
-  gl_FragColor = shadeChunkSurface();
+  gl_FragColor = shadeChunkSurface(uvDx, uvDy);
 }
 `
 

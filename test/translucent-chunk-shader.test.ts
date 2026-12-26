@@ -13,7 +13,7 @@ describe('translucent chunk shader', () => {
     expect(source.vertexShader).toContain('vWaterSurface = waterSurface;')
     expect(source.fragmentShader).toContain('if (vWaterSurface > 0.5)')
     expect(source.fragmentShader).toContain('gl_FragColor = shadeWaterSurface();')
-    expect(source.fragmentShader).toContain('gl_FragColor = shadeChunkSurface();')
+    expect(source.fragmentShader).toContain('gl_FragColor = shadeChunkSurface(uvDx, uvDy);')
     expect(source.fragmentShader.match(/uniform float uSunIntensity;/g)).toHaveLength(1)
   })
 })

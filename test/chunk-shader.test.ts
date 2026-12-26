@@ -132,7 +132,7 @@ describe('the fragment source carries the CPU path`s coefficients', () => {
   it.effect('alpha-tests only fragments below the cutout threshold', () =>
     Effect.sync(() => {
       const source = chunkFragmentShader()
-      const sampleAt = source.indexOf('vec4 texel = texture2D')
+      const sampleAt = source.indexOf('vec4 texel = textureGrad')
       const discardAt = source.indexOf('discard;')
       const lightingAt = source.indexOf('float ao =')
 
