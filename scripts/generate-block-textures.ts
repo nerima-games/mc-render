@@ -10,7 +10,7 @@ const RECIPE_GROUPS = ['stone', 'soil-grass', 'wood', 'ore', 'plants', 'liquids'
 const ANIMATION_GROUPS = ['water', 'lava', 'fire', 'portal'] as const
 const PATTERNS = [
   'cluster', 'strata', 'soil', 'grass-top', 'grass-edge', 'wood-grain', 'wood-end',
-  'ore-speckle', 'foliage', 'flower', 'stalk', 'metal-panel', 'brick', 'ripple',
+  'ore-speckle', 'foliage', 'flower', 'stalk', 'nether-wart', 'metal-panel', 'brick', 'ripple',
   'flow', 'flame', 'portal', 'gem', 'cloth', 'glass', 'flat',
   'end-rod', 'skull',
   'stone-mottle', 'soil-grain', 'grass-cover', 'plank-grain', 'bark-grain',
@@ -637,7 +637,7 @@ const renderFlower: PatternRenderer = ({ line, random, rect, set }) => {
 const renderStalk: PatternRenderer = (context) => {
   const { growthStage, random, set, line } = context
   const progress = growthProgress(growthStage)
-  const top = Math.max(2, 14 - Math.round(progress * 11))
+  const top = growthStage === undefined ? 3 : 11 - Math.round(progress * 8)
   line(8, top, 8, 15, 2)
   for (let y = top + 2; y < 15; y += 4) {
     const side = ((y + Math.floor(random() * 2)) % 2) === 0 ? -1 : 1
@@ -648,6 +648,24 @@ const renderStalk: PatternRenderer = (context) => {
     set(7, top, 4)
     set(8, top, 3)
     set(9, top, 4)
+  }
+}
+
+const renderNetherWart: PatternRenderer = ({ growthStage, set }) => {
+  const progress = growthProgress(growthStage)
+  const top = 10 - Math.round(progress * 6)
+  for (let y = top; y < 16; y += 1) {
+    const row = y - top
+    if (row % 4 !== 3 || y === 15) {
+      const left = Math.floor(row / 4) % 2
+      for (let x = left; x < left + 15; x += 1) {
+        const column = x - left
+        const clippedCorner = row % 4 === 0 && column % 4 === 0 && (Math.floor(column / 4) + Math.floor(row / 4)) % 2 === 0
+        if (column % 4 !== 3 && !clippedCorner) {
+          set(x, y, (x + y) % 7 === 0 ? 2 : 1)
+        }
+      }
+    }
   }
 }
 
@@ -1571,6 +1589,7 @@ const PATTERN_RENDERERS: Readonly<Record<PatternName, PatternRenderer>> = {
   foliage: renderFoliage,
   flower: renderFlower,
   stalk: renderStalk,
+  'nether-wart': renderNetherWart,
   'metal-panel': renderMachinePanel,
   brick: renderBrick,
   ripple: renderRipple,

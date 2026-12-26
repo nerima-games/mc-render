@@ -221,7 +221,7 @@
     },
     "nether_wart_crop": {
       "palette": "nether-wart",
-      "pattern": "stalk",
+      "pattern": "nether-wart",
       "alpha": "cutout",
       "variants": 3
     },
