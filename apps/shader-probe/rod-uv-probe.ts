@@ -24,7 +24,7 @@ for (const block of ['end_rod', 'redstone_torch'] as const) {
     const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, preserveDrawingBuffer: true })
     renderer.setSize(64, 128, false)
     renderer.setClearColor(0x487577, 1)
-    const height = block === 'end_rod' ? 1 : 10 / 16
+    const height = block === 'end_rod' ? 15 / 16 : 10 / 16
     const quad = {
       ao: 0, blockId: Option.getOrThrow(blockIdOf(block)), direction: 'zPos' as const,
       kind: 'blockModel' as const, nx: 0, ny: 0, nz: 1, role: 'side' as const,
