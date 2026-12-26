@@ -240,7 +240,9 @@ describe('item icon generation', () => {
     const withoutBlockTextures = generatedItemIcons(generateItemIconArtifacts({ ...source, rgba: new Uint8Array(source.rgba.length) }))
     const tile = original.manifestData.itemIcons['redstone_dust']
     expect(tile).toBeDefined()
-    if (tile === undefined) throw new Error('redstone dust icon is missing')
+    if (tile === undefined) {
+      throw new Error('redstone dust icon is missing')
+    }
     expect(iconRaster(original.rgba, tile)).toStrictEqual(iconRaster(withoutBlockTextures.rgba, tile))
     const pixels = iconPixels(original.rgba, tile)
     expect(pixels.length).toBeGreaterThan(0)
