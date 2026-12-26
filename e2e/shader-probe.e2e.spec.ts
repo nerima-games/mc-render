@@ -319,6 +319,12 @@ test('chunk atlas mip selection stays continuous across block boundaries', async
   await expect(page.locator('body')).toHaveAttribute('data-mip-seam-probe', '{"greenCount":0,"redCount":256,"minifiedGreen":true,"error":0}')
 })
 
+test('translucent chunk atlas mip selection stays continuous across block boundaries', async ({ page }) => {
+  await page.goto(`${WEB_ORIGIN}/apps/shader-probe/?translucent-mip`)
+  await page.addScriptTag({ type: 'module', url: '/apps/shader-probe/mip-seam-probe.js' })
+  await expect(page.locator('body')).toHaveAttribute('data-mip-seam-probe', '{"greenCount":0,"redCount":256,"minifiedGreen":true,"error":0}')
+})
+
 test('WebGL mip level pixels match the atlas input 2x2 average', async ({ page }) => {
   await page.goto(`${WEB_ORIGIN}/apps/shader-probe/`)
 
