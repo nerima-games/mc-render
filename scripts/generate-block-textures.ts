@@ -10,7 +10,7 @@ const RECIPE_GROUPS = ['stone', 'soil-grass', 'wood', 'ore', 'plants', 'liquids'
 const ANIMATION_GROUPS = ['water', 'lava', 'fire', 'portal'] as const
 const PATTERNS = [
   'cluster', 'strata', 'soil', 'grass-top', 'grass-edge', 'wood-grain', 'wood-end',
-  'ore-speckle', 'foliage', 'flower', 'stalk', 'metal-panel', 'brick', 'ripple',
+  'ore-speckle', 'foliage', 'flower', 'stalk', 'nether-wart', 'metal-panel', 'brick', 'ripple',
   'flow', 'flame', 'portal', 'gem', 'cloth', 'glass', 'flat',
   'end-rod', 'skull',
   'stone-mottle', 'soil-grain', 'grass-cover', 'plank-grain', 'bark-grain',
@@ -637,7 +637,7 @@ const renderFlower: PatternRenderer = ({ line, random, rect, set }) => {
 const renderStalk: PatternRenderer = (context) => {
   const { growthStage, random, set, line } = context
   const progress = growthProgress(growthStage)
-  const top = Math.max(2, 14 - Math.round(progress * 11))
+  const top = growthStage === undefined ? 3 : 11 - Math.round(progress * 8)
   line(8, top, 8, 15, 2)
   for (let y = top + 2; y < 15; y += 4) {
     const side = ((y + Math.floor(random() * 2)) % 2) === 0 ? -1 : 1
@@ -648,6 +648,19 @@ const renderStalk: PatternRenderer = (context) => {
     set(7, top, 4)
     set(8, top, 3)
     set(9, top, 4)
+  }
+}
+
+const renderNetherWart: PatternRenderer = ({ growthStage, set }) => {
+  const progress = growthProgress(growthStage)
+  const top = 10 - Math.round(progress * 6)
+  const baseWidths = [4, 6, 8, 10, 10, 6] as const
+  for (let y = top; y < 16; y += 1) {
+    const width = y < 10 ? 4 + Math.round(progress * 4) : (baseWidths[y - 10] ?? 0) + Math.round(progress * 2)
+    const left = Math.floor((16 - width) / 2)
+    for (let x = left; x < left + width; x += 1) {
+      set(x, y, (x + y) % 4 === 0 ? 4 : (x + y) % 3 === 0 ? 2 : 3)
+    }
   }
 }
 
@@ -1571,6 +1584,7 @@ const PATTERN_RENDERERS: Readonly<Record<PatternName, PatternRenderer>> = {
   foliage: renderFoliage,
   flower: renderFlower,
   stalk: renderStalk,
+  'nether-wart': renderNetherWart,
   'metal-panel': renderMachinePanel,
   brick: renderBrick,
   ripple: renderRipple,

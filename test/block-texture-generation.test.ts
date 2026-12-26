@@ -364,6 +364,18 @@ describe('block texture generation', () => {
     }
   })
 
+  it.each([
+    ['wheat_crop', 7],
+    ['nether_wart_crop', 44],
+  ])('renders enough visible pixels for the first %s stage', (blockName, minimum) => {
+    const result = artifacts()
+    const first = result.manifestData.variants[blockName]?.[0]
+    expect(first).toBeDefined()
+    if (first !== undefined) {
+      expect(visiblePixelCount(result.rgba, first)).toBeGreaterThanOrEqual(minimum)
+    }
+  })
+
   it('renders wheat stage zero shorter than a later stage while reusing its top tile', () => {
     const result = artifacts()
     const wheatStages = result.manifestData.variants['wheat_crop']
