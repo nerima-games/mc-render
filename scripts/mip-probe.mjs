@@ -14,7 +14,8 @@ try {
     canvas.height = 16
     const gl = canvas.getContext('webgl2')
     if (!gl) throw new Error('WebGL2 unavailable')
-    const vertex = `attribute vec2 position;
+    const vertex = `#version 300 es
+in vec2 position;
 varying vec2 vUv; varying vec3 vColor; varying float vTileIndex; varying float vFaceBrightness; varying float vFogDepth;
 void main() { gl_Position = vec4(position, 0., 1.); vUv = vec2(position.x + 1.02, (position.y + 1.) * .25); vColor = vec3(1.); vTileIndex = 0.; vFaceBrightness = 1.; vFogDepth = 0.; }`
     function shader(type, source) {
@@ -25,8 +26,13 @@ void main() { gl_Position = vec4(position, 0., 1.); vUv = vec2(position.x + 1.02
       return value
     }
     const program = gl.createProgram()
-    gl.attachShader(program, shader(gl.VERTEX_SHADER, vertex))
-    gl.attachShader(program, shader(gl.FRAGMENT_SHADER, 'precision highp float;\n' + chunkFragmentShader()))
+    gl.attachShader(program, shader(gl.VERTEX_SHADER, vertex.replaceAll('varying ', 'out ')))
+    const original = chunkFragmentShader()
+    const sample = 'texture2D(uAtlas, mix(lo, hi, inTile))'
+    if (!original.includes(sample)) throw new Error('atlas sample not found')
+    const corrected = original.replace(sample, 'textureGrad(uAtlas, mix(lo, hi, inTile), dFdx(vUv) * TILE_UV_SPAN, dFdy(vUv) * TILE_UV_SPAN)')
+    const prefix = '#version 300 es\nprecision highp float;\n#define varying in\nout vec4 outputColor;\n#define gl_FragColor outputColor\n'
+    gl.attachShader(program, shader(gl.FRAGMENT_SHADER, prefix + corrected))
     gl.linkProgram(program)
     if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(program))
     gl.useProgram(program)
