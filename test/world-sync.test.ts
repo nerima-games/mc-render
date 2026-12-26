@@ -640,6 +640,27 @@ describe('syncWorld', () => {
 })
 
 describe('attachWorldRenderer', () => {
+  it.effect('interrupts detached worker fibers when the mesher has no cancel hook', () =>
+    Effect.gen(function* () {
+      const renderer = yield* makeWorldRenderer(makeFakeThree(), FAKE_CANVAS, VIEWPORT)
+      const source = yield* scriptedSource([{ changed: [chunkCoord(0, 0)], removed: [] }])
+      let interrupted = false
+      const mesher: ChunkMesher = Object.assign(() => Effect.succeed([quad()]), {
+        concurrency: workerCount(1),
+        workerPipeline: {
+          full: () => Effect.never.pipe(Effect.ensuring(Effect.sync(() => { interrupted = true }))),
+          partial: () => Effect.succeed({ _tag: 'full' as const }),
+        },
+      })
+      const store = { subscribeDirty: Effect.succeed({ ...source, unsubscribe: Effect.void }) }
+      const attachment = yield* attachWorldRenderer(renderer, store, mesher)
+      yield* attachment.update
+      yield* attachment.detach
+      expect(interrupted).toBe(true)
+      yield* renderer.dispose
+    }),
+  )
+
   it.effect('limits in-flight worker work and starts queued chunks after completion', () =>
     Effect.gen(function* () {
       const renderer = yield* makeWorldRenderer(makeFakeThree(), FAKE_CANVAS, VIEWPORT)
