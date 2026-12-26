@@ -15,6 +15,7 @@ import {
   type MeshQuad,
 } from '../src/domain/chunk-geometry'
 import { BLOCK_SHAPE_BOUNDS, meshBlockShapes } from '../src/domain/block-shapes'
+import { quadTileForLookup } from '../src/domain/block-texture-map'
 import {
   isBlockShapeQuad,
   isCrossPlantQuad,
@@ -110,6 +111,28 @@ const doorSpecialQuad = (): SpecialBlockQuad => ({
 })
 
 describe('block shape meshing', () => {
+  it.effect('carries redstone power into rendered geometry', () =>
+    Effect.sync(() => {
+      const tile = quadTileForLookup(() => 'redstone_wire')
+      const quad = { ...doorSpecialQuad(), kind: 'redstoneWire' as const }
+      const geometryFor = (power: 0 | 15) => buildBlockShapeGeometry(
+        [{ ...quad, blockState: { power } }], 0, 0, undefined,
+        (value) => Result.getOrThrow(tile(value)),
+      )
+      expect(geometryFor(0)).not.toStrictEqual(geometryFor(15))
+      const indices = Array.from({ length: 16 }, (_, power) =>
+        Result.getOrThrow(tile({ ...quad, blockState: { power: power as 0 } })),
+      )
+      expect(new Set(indices).size).toBe(16)
+      expect(tile(quad)).toStrictEqual(tile({ ...quad, blockState: { power: 0 } }))
+      for (const invalidPower of [-1, 16, 0.5, 'length', null]) {
+        const blockState: { power: 0 } = { power: 0 }
+        Reflect.set(blockState, 'power', invalidPower)
+        expect(Result.isFailure(tile({ ...quad, blockState }))).toBe(true)
+      }
+    }),
+  )
+
   it.effect('emits all configured shape kinds with every visible face', () =>
     Effect.sync(() => {
       const chunk = chunkWithBlocks(SHAPE_PLACEMENTS.map(([, lx, y, lz, numericId]) => [lx, y, lz, numericId]))
