@@ -219,6 +219,20 @@ const makeStructuredCloneWorker = (): StructuredCloneWorker => {
 }
 
 describe('makeChunkStoreMesher', () => {
+  it.effect('meshes locally when a worker job fails', () =>
+    Effect.gen(function* () {
+      const resident = chunk(0, 0, [[1, 20, 1, 2]])
+      const store = storeOf(resident)
+      const expected = yield* makeChunkStoreMesher(store)(resident.coord)
+      const workerFailure: WorkerPoolFailure = { _tag: 'WorkerPoolFailure', reason: 'worker-failed' }
+      const mesher = makeChunkStoreMesher(store, KERNEL_MESH_CONFIG, {
+        workerPool: workerPoolWithOutcome({ _tag: 'failed', error: workerFailure }),
+      })
+      const actual = yield* Effect.result(mesher(resident.coord))
+      expect(Result.isSuccess(actual)).toBe(true)
+      if (Result.isSuccess(actual)) { expect(actual.success).toStrictEqual(expected) }
+    }),
+  )
   it.effect('returns undefined when the requested chunk is not resident', () =>
     Effect.gen(function* () {
       const quads = yield* makeChunkStoreMesher(storeOf())(chunkCoord(0, 0))
