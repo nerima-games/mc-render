@@ -124,6 +124,8 @@ describe('block shape meshing', () => {
         Result.getOrThrow(tile({ ...quad, blockState: { power: power as 0 } })),
       )
       expect(new Set(indices).size).toBe(16)
+      expect(tile(quad)).toStrictEqual(tile({ ...quad, blockState: { power: 0 } }))
+      expect(Result.isFailure(tile({ ...quad, blockState: { power: -1 as 0 } }))).toBe(true)
     }),
   )
 
