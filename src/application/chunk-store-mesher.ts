@@ -641,8 +641,7 @@ const withWorkerPipeline = (mesher: ChunkMesher, context: WorkerPipelineContext)
     const lod = yield* Effect.fromResult(selectChunkLod(coord, options))
     return { input: toMeshingChunkInput(worldgenInput), lod }
   })
-  const partial = (coord: ChunkCoord): Effect.Effect<WorkerPreparation, ChunkMesherError> => Effect.gen(function* () {
-    if (cache === undefined) { return { _tag: 'full' as const } }
+  const partialWithCache = (coord: ChunkCoord, cache: PartialRemeshCache): Effect.Effect<WorkerPreparation, ChunkMesherError> => Effect.gen(function* () {
     const prepared = yield* prepareWorkerInput(coord)
     if (prepared === undefined) { return { _tag: 'absent' as const } }
     if (prepared.lod !== LOD_FINEST) { return { _tag: 'full' as const } }
@@ -650,6 +649,10 @@ const withWorkerPipeline = (mesher: ChunkMesher, context: WorkerPipelineContext)
     if (result === undefined) { return { _tag: 'full' as const } }
     return { _tag: 'prepared' as const, value: stagedMesh({ coord, input: prepared.input, layers: result.layers, lod: prepared.lod, remesh: { kind: 'partial', region: result.region } }) }
   })
+  const partial = (coord: ChunkCoord): Effect.Effect<WorkerPreparation, ChunkMesherError> => {
+    if (cache === undefined) { return Effect.succeed({ _tag: 'full' }) }
+    return partialWithCache(coord, cache)
+  }
   const full = (coord: ChunkCoord): Effect.Effect<WorkerPreparation, ChunkMesherError> => Effect.gen(function* () {
     const prepared = yield* prepareWorkerInput(coord)
     if (prepared === undefined) { return { _tag: 'absent' as const } }
