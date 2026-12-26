@@ -1203,26 +1203,15 @@ const renderFurrow: PatternRenderer = (context) => {
   }
 }
 
-const renderRedstoneWire: PatternRenderer = ({ face, line, set }) => {
-  if (face === 'top') {
-    line(0, 7, 15, 7, 3)
-    line(0, 8, 15, 8, 2)
-    line(4, 7, 4, 3, 3)
-    line(4, 3, 10, 3, 3)
-    line(10, 3, 10, 7, 3)
-    set(1, 6, 4)
-    set(14, 9, 4)
-  } else if (face === 'side') {
-    line(0, 7, 15, 7, 3)
-    line(0, 8, 15, 8, 2)
-    for (let x = 2; x < 16; x += 4) {
-      set(x, 6, 4)
-    }
-  } else {
-    line(0, 6, 15, 6, 2)
-    line(0, 7, 15, 7, 3)
-    line(7, 0, 7, 15, 3)
+const renderRedstoneWire: PatternRenderer = ({ pixels, growthStage, fill, set }) => {
+  const power = growthStage?.stage ?? 0
+  fill(2)
+  for (let offset = 0; offset < pixels.length; offset += CHANNELS) {
+    pixels[offset] = 75 + power * 12
+    pixels[offset + 1] = Math.max(0, power - 7) * 4
+    pixels[offset + 2] = 0
   }
+  set(1, 1, 4)
 }
 
 const renderRedstoneTorch: PatternRenderer = ({ face, rect, line, set }) => {
@@ -1881,7 +1870,7 @@ const drawBaseFaces = (
   return success(undefined)
 }
 
-const drawCropVariants = (
+const drawVariants = (
   state: TextureBuildState,
   recipes: Readonly<Record<string, ResolvedRecipe>>,
 ): TextureGeneratorResult<void> => {
@@ -1978,7 +1967,7 @@ export const generateBlockTextureArtifacts = (input: unknown): TextureGeneratorR
   if (faceResult._tag === 'Failure') {
     return faceResult
   }
-  const variantResult = drawCropVariants(state, normalized.value)
+  const variantResult = drawVariants(state, normalized.value)
   if (variantResult._tag === 'Failure') {
     return variantResult
   }

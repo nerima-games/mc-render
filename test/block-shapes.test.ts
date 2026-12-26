@@ -120,6 +120,10 @@ describe('block shape meshing', () => {
         (value) => Result.getOrThrow(tile(value)),
       )
       expect(geometryFor(0)).not.toStrictEqual(geometryFor(15))
+      const indices = Array.from({ length: 16 }, (_, power) =>
+        Result.getOrThrow(tile({ ...quad, blockState: { power: power as 0 } })),
+      )
+      expect(new Set(indices).size).toBe(16)
     }),
   )
 
