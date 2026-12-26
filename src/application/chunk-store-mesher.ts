@@ -37,6 +37,8 @@ import {
   type ChunkMesherError,
   type DirtySubscriptionStore,
   type SyncOptions,
+  type StagedChunkMesh,
+  type WorkerPreparation,
   type WorldRendererAttachment,
   attachWorldRenderer,
 } from './world-sync.js'
@@ -394,6 +396,7 @@ type MeshingPool = Pick<
   WorkerPool<ChunkMeshingWorkerPayload, ChunkMeshingWorkerResult>,
   'submit' | 'cancel' | 'concurrency'
 >
+type RenderDistanceSource = RenderDistanceChunks | (() => RenderDistanceChunks)
 
 export type ChunkStoreMeshingOptions = {
   readonly workerPool?: MeshingPool
@@ -404,11 +407,16 @@ export type ChunkStoreMeshingOptions = {
   readonly partialRemesh?: boolean
 } & (
   | { readonly renderDistance?: undefined; readonly cameraChunk?: undefined }
-  | { readonly renderDistance: RenderDistanceChunks; readonly cameraChunk: () => ChunkCoord }
+  | { readonly renderDistance: RenderDistanceSource; readonly cameraChunk: () => ChunkCoord }
 )
 
 const LOD_FINEST = 0
 const NO_LOD_CHANGES = 0
+
+const resolveRenderDistance = (source: RenderDistanceSource): RenderDistanceChunks => {
+  if (typeof source === 'function') { return source() }
+  return source
+}
 
 const selectChunkLod = (
   chunk: ChunkCoord,
@@ -417,7 +425,7 @@ const selectChunkLod = (
   if (options.renderDistance === undefined) {
     return Result.succeed(LOD_FINEST)
   }
-  const thresholds = lodThresholdsForRenderDistance(options.renderDistance)
+  const thresholds = lodThresholdsForRenderDistance(resolveRenderDistance(options.renderDistance))
   if (Result.isFailure(thresholds)) {
     return Result.fail(thresholds.failure)
   }
@@ -491,6 +499,7 @@ const makeMeshedLodTracker = (options: ChunkStoreMeshingOptions): MeshedLodTrack
   const meshedLods = new Map<string, { readonly chunk: ChunkCoord; readonly lod: LodLevel }>()
   let reconciledCameraChunk: ChunkCoord | undefined = undefined
   let pendingCameraChunk: ChunkCoord | undefined = undefined
+  let reconciledDistance: RenderDistanceChunks | undefined = undefined
   const remember = (coord: ChunkCoord, lod: LodLevel, mesh: ChunkMesh | undefined): ChunkMesh | undefined => {
     if (mesh !== undefined && options.renderDistance !== undefined) {
       meshedLods.set(`${coord.cx},${coord.cz}`, { chunk: coord, lod })
@@ -502,19 +511,22 @@ const makeMeshedLodTracker = (options: ChunkStoreMeshingOptions): MeshedLodTrack
   if (renderDistance !== undefined) {
     refresh = () => {
     const cameraChunk = options.cameraChunk()
+    const distance = resolveRenderDistance(renderDistance)
     if (
       pendingCameraChunk === undefined &&
+      reconciledDistance === distance &&
       reconciledCameraChunk?.cx === cameraChunk.cx &&
       reconciledCameraChunk.cz === cameraChunk.cz
     ) {
       return Result.succeed([])
     }
-    const changed = computeLodRefresh({ cameraChunk, meshedLods, reconciledCameraChunk, renderDistance })
+    const changed = computeLodRefresh({ cameraChunk, meshedLods, reconciledCameraChunk, renderDistance: distance })
     if (Result.isFailure(changed)) {
       return Result.fail(changed.failure)
     }
     reconciledCameraChunk = changed.success.reconciled
     pendingCameraChunk = changed.success.pending
+    if (changed.success.pending === undefined) { reconciledDistance = distance }
     return Result.succeed(changed.success.changed)
     }
   }
@@ -596,6 +608,57 @@ const makeOptionalRemeshCache = (enabled: boolean | undefined): PartialRemeshCac
   return undefined
 }
 
+type WorkerPipelineContext = Readonly<{
+  cache: PartialRemeshCache | undefined
+  config: RenderMeshConfig
+  lodTracker: MeshedLodTracker
+  meshLayers: (input: MeshingChunkInput, lod: LodLevel, coord: ChunkCoord) => Effect.Effect<MeshLayers | undefined, ChunkMesherError>
+  options: ChunkStoreMeshingOptions
+  store: MeshingChunkStore
+  workerPool: MeshingPool | undefined
+}>
+
+const withWorkerPipeline = (mesher: ChunkMesher, context: WorkerPipelineContext): ChunkMesher => {
+  const { cache, config, lodTracker, meshLayers, options, store, workerPool } = context
+  if (workerPool === undefined) { return mesher }
+  const stagedMesh = ({ coord, input, lod, layers, remesh }: {
+    readonly coord: ChunkCoord
+    readonly input: MeshingChunkInput
+    readonly lod: LodLevel
+    readonly layers: MeshLayers
+    readonly remesh: ChunkRemesh
+  }): StagedChunkMesh => {
+    const mesh = Object.assign(assembleWorldgenMesh(input, config, layers), { info: { lod, remesh } })
+    return { mesh, commit: () => {
+      if (lod === LOD_FINEST) { cache?.remember(coord, input, layers) } else { cache?.forget(coord) }
+      lodTracker.remember(coord, lod, mesh)
+    } }
+  }
+  const prepareWorkerInput = (coord: ChunkCoord) => Effect.gen(function* () {
+    const worldgenInput = yield* readWorldgenMeshingInput({ coord, store })
+    if (worldgenInput === undefined) { return undefined }
+    const lod = yield* Effect.fromResult(selectChunkLod(coord, options))
+    return { input: toMeshingChunkInput(worldgenInput), lod }
+  })
+  const partial = (coord: ChunkCoord): Effect.Effect<WorkerPreparation, ChunkMesherError> => Effect.gen(function* () {
+    if (cache === undefined) { return { _tag: 'full' as const } }
+    const prepared = yield* prepareWorkerInput(coord)
+    if (prepared === undefined) { return { _tag: 'absent' as const } }
+    if (prepared.lod !== LOD_FINEST) { return { _tag: 'full' as const } }
+    const result = yield* Effect.fromResult(cache.remesh(coord, prepared.input, config))
+    if (result === undefined) { return { _tag: 'full' as const } }
+    return { _tag: 'prepared' as const, value: stagedMesh({ coord, input: prepared.input, lod: prepared.lod, layers: result.layers, remesh: { kind: 'partial', region: result.region } }) }
+  })
+  const full = (coord: ChunkCoord): Effect.Effect<WorkerPreparation, ChunkMesherError> => Effect.gen(function* () {
+    const prepared = yield* prepareWorkerInput(coord)
+    if (prepared === undefined) { return { _tag: 'absent' as const } }
+    const layers = yield* meshLayers(prepared.input, prepared.lod, coord)
+    if (layers === undefined) { return { _tag: 'cancelled' as const } }
+    return { _tag: 'prepared' as const, value: stagedMesh({ coord, input: prepared.input, lod: prepared.lod, layers, remesh: { kind: 'full' } }) }
+  })
+  return Object.assign(mesher, { workerPipeline: { full, partial } })
+}
+
 /** Adapt a worldgen chunk store to the renderer's pull-based meshing port. */
 export const makeChunkStoreMesher = (
   store: MeshingChunkStore,
@@ -613,7 +676,13 @@ export const makeChunkStoreMesher = (
     if (workerPool === undefined) {
       return Effect.fromResult(meshWorldgenLayers(input, config, lod))
     }
-    return meshInWorker({ config, input, lod, workerKey: `${coord.cx},${coord.cz}`, workerPool })
+    return Effect.gen(function* () {
+      const result = yield* Effect.result(meshInWorker({ config, input, lod, workerKey: `${coord.cx},${coord.cz}`, workerPool }))
+      if (Result.isFailure(result)) {
+        return yield* Effect.fromResult(meshWorldgenLayers(input, config, lod))
+      }
+      return result.success
+    })
   }
   /** Only LOD 0 geometry can be spliced: simplification is not local to a box. */
   const remeshPartially = (
@@ -673,7 +742,9 @@ export const makeChunkStoreMesher = (
       return yield* meshPreparedInput(coord, input, lod)
     })
 
-  return withMesherCapabilities(meshChunkFromStore, { cache, lodTracker, options })
+  return withWorkerPipeline(withMesherCapabilities(meshChunkFromStore, { cache, lodTracker, options }), {
+    cache, config, lodTracker, meshLayers, options, store, workerPool,
+  })
 }
 
 /** `options` with default atlas tiles and chunk lighting, unless the caller supplied overrides. */
@@ -700,7 +771,7 @@ export type ChunkStoreRendererOptions = SyncOptions & {
   readonly partialRemesh?: boolean
 } & (
   | { readonly renderDistance?: undefined; readonly cameraChunk?: undefined }
-  | { readonly renderDistance: RenderDistanceChunks; readonly cameraChunk: () => ChunkCoord }
+  | { readonly renderDistance: RenderDistanceSource; readonly cameraChunk: () => ChunkCoord }
 )
 
 /** Attach the renderer directly to a worldgen ChunkStore subscription. */

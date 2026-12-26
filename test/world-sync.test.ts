@@ -38,6 +38,8 @@ import {
   makeBudgetedDirtySource,
   syncWorld,
   type ChunkRef,
+  type ChunkMesher,
+  type WorkerPreparation,
   type DirtyBatch,
   type DirtySource,
   type BudgetedDirtySourceInputError,
@@ -638,6 +640,60 @@ describe('syncWorld', () => {
 })
 
 describe('attachWorldRenderer', () => {
+  it.effect('discards worker results superseded by edits or removal before committing them', () =>
+    Effect.gen(function* () {
+      const renderer = yield* makeWorldRenderer(makeFakeThree(), FAKE_CANVAS, VIEWPORT)
+      const chunk = chunkCoord(0, 0)
+      let batch: DirtyBatch = { changed: [chunk], removed: [] }
+      const completions: Array<() => void> = []
+      const committed: Array<number> = []
+      const mesher: ChunkMesher = Object.assign(() => Effect.succeed([quad()]), {
+        concurrency: workerCount(1),
+        workerPipeline: {
+          partial: () => Effect.succeed({ _tag: 'full' as const }),
+          full: () => Effect.promise(() => new Promise<WorkerPreparation>((resolve) => {
+            const version = completions.length + 1
+            completions.push(() => resolve({ _tag: 'prepared' as const, value: { mesh: [quad()], commit: () => { committed.push(version) } } }))
+          })),
+        },
+      })
+      const store = { subscribeDirty: Effect.succeed({
+        drain: Effect.sync(() => { const current = batch; batch = { changed: [], removed: [] }; return current }),
+        unsubscribe: Effect.void,
+      }) }
+      const attachment = yield* attachWorldRenderer(renderer, store, mesher)
+      yield* attachment.update
+      for (let turn = 0; turn < 20; turn += 1) { yield* Effect.yieldNow }
+      expect(completions).toHaveLength(1)
+      batch = { changed: [chunk], removed: [] }
+      yield* attachment.update
+      completions[0]?.()
+      for (let turn = 0; turn < 20; turn += 1) { yield* Effect.yieldNow }
+      yield* attachment.update
+      for (let turn = 0; turn < 20; turn += 1) { yield* Effect.yieldNow }
+      expect(completions).toHaveLength(2)
+      expect(committed).toStrictEqual([])
+      expect(yield* renderer.chunkKeys).toStrictEqual([])
+      batch = { changed: [], removed: [chunk] }
+      yield* attachment.update
+      completions[1]?.()
+      for (let turn = 0; turn < 20; turn += 1) { yield* Effect.yieldNow }
+      yield* attachment.update
+      expect(committed).toStrictEqual([])
+      expect(yield* renderer.chunkKeys).toStrictEqual([])
+      batch = { changed: [chunk], removed: [] }
+      yield* attachment.update
+      for (let turn = 0; turn < 20; turn += 1) { yield* Effect.yieldNow }
+      expect(completions).toHaveLength(3)
+      completions[2]?.()
+      for (let turn = 0; turn < 20; turn += 1) { yield* Effect.yieldNow }
+      yield* attachment.update
+      expect(committed).toStrictEqual([3])
+      expect(yield* renderer.chunkKeys).toStrictEqual([chunkKeyOf(chunk)])
+      yield* attachment.detach
+      yield* renderer.dispose
+    }),
+  )
   it.effect('updates, removes, and ignores dirty work after detach', () =>
     Effect.gen(function* () {
       const three = makeFakeThree()

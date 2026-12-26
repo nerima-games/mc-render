@@ -5,7 +5,7 @@ import { DeltaTimeSecs } from '@nerima-games/mc-kernel'
 export const ADAPTIVE_QUALITY_POLICY = {
   cooldownFrames: 20,
   downgradeBelowFps: 50,
-  recoveryAtOrAboveFps: 60,
+  recoveryAtOrAboveFps: 57,
   sustainedFrames: 20,
 } as const
 
@@ -152,7 +152,7 @@ export const recordAdaptiveFrameTime = (
  *
  * The preset is lowered after 20 consecutive frames below 50 FPS, or after 2
  * seconds of consecutive slow frames when the host records frame times, which
- * comes first only below about 10 FPS. Recovery is one preset at 60 FPS or
+ * comes first only below about 10 FPS. Recovery is one preset at 57 FPS or
  * above. Either change suppresses further changes for the next 20 observations.
  */
 export const advanceAdaptiveQuality = (
