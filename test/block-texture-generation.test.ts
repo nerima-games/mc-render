@@ -389,12 +389,16 @@ describe('block texture generation', () => {
         const alpha = Array.from({ length: 16 }, (_, x) => content[(y * 16 + x) * 4 + 3] ?? 0)
         const first = alpha.findIndex((value) => value > 0)
         const last = alpha.findLastIndex((value) => value > 0)
-        if (first >= 0 && alpha.slice(first, last + 1).includes(0)) separatedRows += 1
+        if (first >= 0 && alpha.slice(first, last + 1).includes(0)) {
+          separatedRows += 1
+        }
         for (let x = 0; x < 16; x += 1) {
           const offset = (y * 16 + x) * 4
           if (content[offset + 3] !== 0) {
             visible += 1
-            if ((content[offset] ?? 255) < 0xd8) dark += 1
+            if ((content[offset] ?? 255) < 0xd8) {
+              dark += 1
+            }
           }
         }
       }
