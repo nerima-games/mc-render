@@ -1,4 +1,5 @@
 import { chunkFragmentShader } from '../../src/domain/chunk-shader.ts'
+import { translucentChunkShaderSource } from '../../src/domain/translucent-chunk-shader.ts'
 
 const SIZE = 128
 const SAMPLE = 32
@@ -14,6 +15,8 @@ if (gl === null) {
 const vertexSource = `#version 300 es
 in vec2 position;
 out vec2 vUv; out vec3 vColor; out float vTileIndex; out float vFaceBrightness; out float vFogDepth;
+out float vWaterSurface; out vec3 vWorldPosition; out vec4 vClipPosition; out vec3 vNormal;
+out vec2 vFluidDirection; out float vFluidFalling;
 void main() {
   gl_Position = vec4(position, 0., 1.);
   vUv = position + vec2(1.02);
@@ -21,6 +24,12 @@ void main() {
   vTileIndex = 0.;
   vFaceBrightness = 1.;
   vFogDepth = 0.;
+  vWaterSurface = 0.;
+  vWorldPosition = vec3(0.);
+  vClipPosition = gl_Position;
+  vNormal = vec3(0., 1., 0.);
+  vFluidDirection = vec2(0.);
+  vFluidFalling = 0.;
 }`
 const fragmentPrefix = `#version 300 es
 precision highp float;
@@ -48,7 +57,10 @@ if (program === null) {
   throw new Error('Cannot allocate program')
 }
 gl.attachShader(program, compile(gl.VERTEX_SHADER, vertexSource))
-gl.attachShader(program, compile(gl.FRAGMENT_SHADER, fragmentPrefix + chunkFragmentShader()))
+const fragmentShader = new URLSearchParams(window.location.search).has('translucent-mip')
+  ? translucentChunkShaderSource().fragmentShader
+  : chunkFragmentShader()
+gl.attachShader(program, compile(gl.FRAGMENT_SHADER, fragmentPrefix + fragmentShader))
 gl.linkProgram(program)
 if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
   throw new Error(gl.getProgramInfoLog(program))
