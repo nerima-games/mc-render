@@ -72,7 +72,7 @@
   },
   "dependencies": {
     "@nerima-games/mc-kernel": "0.24.0",
-    "@nerima-games/mc-meshing": "0.7.0",
+    "@nerima-games/mc-meshing": "0.7.6",
     "@nerima-games/mc-sim": "0.11.1",
     "@nerima-games/mc-worldgen": "0.9.1",
     "@types/three": "0.186.0",
