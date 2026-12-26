@@ -125,9 +125,11 @@ describe('block shape meshing', () => {
       )
       expect(new Set(indices).size).toBe(16)
       expect(tile(quad)).toStrictEqual(tile({ ...quad, blockState: { power: 0 } }))
-      expect(Result.isFailure(tile({ ...quad, blockState: { power: -1 as 0 } }))).toBe(true)
-      expect(Result.isFailure(tile({ ...quad, blockState: { power: 'length' as unknown as 0 } }))).toBe(true)
-      expect(Result.isFailure(tile({ ...quad, blockState: { power: null as unknown as 0 } }))).toBe(true)
+      for (const invalidPower of [-1, 16, 0.5, 'length', null]) {
+        const blockState: { power: 0 } = { power: 0 }
+        Reflect.set(blockState, 'power', invalidPower)
+        expect(Result.isFailure(tile({ ...quad, blockState }))).toBe(true)
+      }
     }),
   )
 
