@@ -670,32 +670,37 @@ const ENDERMAN_HEAD_HEIGHT_UNITS = 8
 const ENDERMAN_JAW_HEIGHT_UNITS = 3
 const HALF_HEIGHT_DIVISOR = 2
 
-const angryEndermanParts = (parts: ReadonlyArray<MobVisualPartPlan>): ReadonlyArray<MobVisualPartPlan> => {
-  const head = parts.find((part) => part.id === 'head')
-  if (head === undefined) {
-    return parts
-  }
+const endermanJaw = (head: MobVisualPartPlan): MobVisualPartPlan => {
   const [headWidth, headHeight, headDepth] = head.size
   const [headX, headY, headZ] = head.center
   const [, , angle] = head.rotation
-  const lift = headHeight * ENDERMAN_HEAD_LIFT_UNITS / ENDERMAN_HEAD_HEIGHT_UNITS
-  const offsetX = -Math.sin(angle) * lift
-  const offsetY = Math.cos(angle) * lift
   const jawHeight = headHeight * ENDERMAN_JAW_HEIGHT_UNITS / ENDERMAN_HEAD_HEIGHT_UNITS
   const jawOffset = (headHeight - jawHeight) / HALF_HEIGHT_DIVISOR
-  const jaw: MobVisualPartPlan = {
+  return {
     ...head,
     center: [headX + Math.sin(angle) * jawOffset, headY - Math.cos(angle) * jawOffset, headZ],
     id: 'jaw',
     size: [headWidth, jawHeight, headDepth],
   }
+}
+
+const angryEndermanParts = (parts: ReadonlyArray<MobVisualPartPlan>): ReadonlyArray<MobVisualPartPlan> => {
+  const head = parts.find((part) => part.id === 'head')
+  if (head === undefined) {
+    return parts
+  }
+  const [, headHeight] = head.size
+  const [, , angle] = head.rotation
+  const lift = headHeight * ENDERMAN_HEAD_LIFT_UNITS / ENDERMAN_HEAD_HEIGHT_UNITS
+  const offsetX = -Math.sin(angle) * lift
+  const offsetY = Math.cos(angle) * lift
   return [...parts.map((part) => {
     if (part.id !== 'head' && part.role !== 'eye') {
       return part
     }
     const [x, y, z] = part.center
     return { ...part, center: [x + offsetX, y + offsetY, z] as const }
-  }), jaw]
+  }), endermanJaw(head)]
 }
 
 const endermanPartsFor = (entity: RenderEntity, parts: ReadonlyArray<MobVisualPartPlan>): ReadonlyArray<MobVisualPartPlan> => {
