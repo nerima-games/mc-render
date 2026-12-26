@@ -704,23 +704,27 @@ const quadTileForRole = (
 export const quadTileFromResolver = (resolve: TileIndexLookup): QuadTileLookup =>
   (quad) => quadTileForRole(resolve, quad, quad.role)
 
+const redstoneWireTile = (rawPower: unknown, role: FaceRole): Result.Result<AtlasTileIndex, BlockTextureLookupError> => {
+  let power = rawPower
+  if (typeof power === 'undefined') {
+    power = REDSTONE_POWER_MIN
+  }
+  if (typeof power !== 'number' || !Number.isInteger(power) || power < REDSTONE_POWER_MIN || power > REDSTONE_POWER_MAX) {
+    return Result.fail(lookupFailure('redstone_wire', role, 'missing-texture-variant'))
+  }
+  const tile = BLOCK_TEXTURE_VARIANTS['redstone_wire']?.[power]
+  if (typeof tile === 'undefined') {
+    return Result.fail(lookupFailure('redstone_wire', role, 'missing-texture-variant'))
+  }
+  return Result.succeed(tile)
+}
+
 export const quadTileForLookup = (blockNameOf: BlockNameLookup): QuadTileLookup => {
   const resolve = tileIndexResolver(blockNameOf)
   return (quad) => {
     const role = orientedFaceRole(blockNameOf, quad)
     if ('kind' in quad && quad.kind === 'redstoneWire' && blockNameOf(quad.blockId) === 'redstone_wire') {
-      let power = quad.blockState?.power
-      if (typeof power === 'undefined') {
-        power = REDSTONE_POWER_MIN
-      }
-      if (typeof power !== 'number' || !Number.isInteger(power) || power < REDSTONE_POWER_MIN || power > REDSTONE_POWER_MAX) {
-        return Result.fail(lookupFailure('redstone_wire', role, 'missing-texture-variant'))
-      }
-      const tile = BLOCK_TEXTURE_VARIANTS['redstone_wire']?.[power]
-      if (typeof tile === 'undefined') {
-        return Result.fail(lookupFailure('redstone_wire', role, 'missing-texture-variant'))
-      }
-      return Result.succeed(tile)
+      return redstoneWireTile(quad.blockState?.power, role)
     }
     return quadTileForRole(resolve, quad, role)
   }
