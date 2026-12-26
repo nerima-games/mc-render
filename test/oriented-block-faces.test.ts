@@ -25,9 +25,17 @@ const DIRECTIONS: ReadonlyArray<FaceDirection> = ['zNeg', 'xPos', 'zPos', 'xNeg'
 
 const tileOfQuad = quadTileForLookup((blockId) => Result.getOrThrow(blockTypeOfId(blockId)))
 
+/** Cubes the installed mesher's own registry predates; their quads come from a block of the same shape. */
+const MESHED_AS: ReadonlyMap<BlockType, BlockType> = new Map<BlockType, BlockType>([
+  ['blast_furnace', 'furnace'],
+  ['smoker', 'furnace'],
+])
+
+const idOf = (block: BlockType): BlockId => BlockId(Option.getOrThrow(blockIdOf(block)))
+
 /** The tile each of the six directions shows for one isolated block facing `facing`. */
 const facesOf = (block: BlockType, facing: BlockStateFacing): Readonly<Record<string, ReadonlyArray<number>>> => {
-  const blockId = BlockId(Option.getOrThrow(blockIdOf(block)))
+  const blockId = idOf(MESHED_AS.get(block) ?? block)
   const blocks = emptyBlocks()
   setBlockAt(blocks, LocalAxis(CELL), BlockAxis(CELL), LocalAxis(CELL), blockId)
   const blockStates = new Uint32Array(blocks.length)
@@ -38,6 +46,7 @@ const facesOf = (block: BlockType, facing: BlockStateFacing): Readonly<Record<st
     KERNEL_MESH_CONFIG,
   ))
   const quads = [...layers.opaque, ...layers.transparentSolid, ...layers.specialBlocks]
+    .map((quad) => ({ ...quad, blockId: idOf(block) }))
   return Object.fromEntries(DIRECTIONS.map((direction) => [
     direction,
     [...new Set(quads
@@ -60,6 +69,10 @@ const CASES: ReadonlyArray<Case> = [
   ['furnace', 'east', ['top', 'side', 'top', 'top', 'top', 'bottom']],
   ['furnace', 'south', ['top', 'top', 'side', 'top', 'top', 'bottom']],
   ['furnace', 'west', ['top', 'top', 'top', 'side', 'top', 'bottom']],
+  ['smoker', 'north', ['side', 'top', 'top', 'top', 'top', 'bottom']],
+  ['smoker', 'east', ['top', 'side', 'top', 'top', 'top', 'bottom']],
+  ['blast_furnace', 'south', ['top', 'top', 'side', 'top', 'top', 'bottom']],
+  ['blast_furnace', 'west', ['top', 'top', 'top', 'side', 'top', 'bottom']],
   ['chest', 'east', ['top', 'side', 'top', 'top', 'top', 'bottom']],
   ['dispenser', 'up', ['top', 'top', 'top', 'top', 'side', 'bottom']],
   ['dropper', 'down', ['top', 'top', 'top', 'top', 'top', 'side']],
@@ -79,6 +92,8 @@ const ORIENTED: ReadonlyArray<readonly [BlockType, ReadonlyArray<BlockStateFacin
   ['dispenser', ALL],
   ['dropper', ALL],
   ['furnace', HORIZONTAL],
+  ['smoker', HORIZONTAL],
+  ['blast_furnace', HORIZONTAL],
   ['chest', HORIZONTAL],
   ['ender_chest', HORIZONTAL],
 ]

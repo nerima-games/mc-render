@@ -296,6 +296,18 @@ const sampleTile = (
 const pointInTopFace = (x: number, y: number): boolean =>
   Math.abs(x - 8) / 6 + Math.abs(y - 4) / 3 <= 1
 
+const drawBlockOutline = (pixels: Uint8Array): void => {
+  drawLine(pixels, 2, 4, 8, 1, COLORS.ink)
+  drawLine(pixels, 8, 1, 14, 4, COLORS.ink)
+  drawLine(pixels, 2, 4, 8, 8, COLORS.ink)
+  drawLine(pixels, 14, 4, 8, 8, COLORS.ink)
+  drawLine(pixels, 2, 4, 2, 10, COLORS.ink)
+  drawLine(pixels, 8, 8, 8, 14, COLORS.ink)
+  drawLine(pixels, 14, 4, 14, 10, COLORS.ink)
+  drawLine(pixels, 2, 10, 8, 14, COLORS.ink)
+  drawLine(pixels, 14, 10, 8, 14, COLORS.ink)
+}
+
 const renderBlockIcon = (
   blockTextures: GeneratedTextureArtifacts,
   blockName: string,
@@ -330,15 +342,7 @@ const renderBlockIcon = (
       }
     }
   }
-  drawLine(pixels, 2, 4, 8, 1, COLORS.ink)
-  drawLine(pixels, 8, 1, 14, 4, COLORS.ink)
-  drawLine(pixels, 2, 4, 8, 8, COLORS.ink)
-  drawLine(pixels, 14, 4, 8, 8, COLORS.ink)
-  drawLine(pixels, 2, 4, 2, 10, COLORS.ink)
-  drawLine(pixels, 8, 8, 8, 14, COLORS.ink)
-  drawLine(pixels, 14, 4, 14, 10, COLORS.ink)
-  drawLine(pixels, 2, 10, 8, 14, COLORS.ink)
-  drawLine(pixels, 14, 10, 8, 14, COLORS.ink)
+  drawBlockOutline(pixels)
   return pixels
 }
 
@@ -896,6 +900,21 @@ const renderDial = (pixels: Uint8Array, item: string): void => {
   }
 }
 
+const renderSmoothStone = (pixels: Uint8Array): void => {
+  for (let y = 1; y <= 14; y += 1) {
+    for (let x = 2; x <= 14; x += 1) {
+      const depth = Math.abs(x - 8) * (4 / 6)
+      if (pointInTopFace(x, y)) {
+        setPixel(pixels, x, y, COLORS.lightGray)
+      } else if (y >= 8 - depth && y <= 14 - depth) {
+        setPixel(pixels, x, y, x < 8 ? COLORS.stone : COLORS.gray)
+      }
+    }
+  }
+  drawLine(pixels, 5, 4, 8, 2, COLORS.white)
+  drawBlockOutline(pixels)
+}
+
 const renderGenericMachinery = (pixels: Uint8Array, item: string): boolean => {
   if (item === 'hopper') {
     drawRect(pixels, 4, 3, 8, 2, COLORS.iron)
@@ -1030,6 +1049,10 @@ const renderGenericDrops = (pixels: Uint8Array, item: string): boolean => {
 }
 
 const renderGenericMaterials = (pixels: Uint8Array, item: string): boolean => {
+  if (item === 'smooth_stone') {
+    renderSmoothStone(pixels)
+    return true
+  }
   if (item === 'wheat_seeds') {
     drawLine(pixels, 8, 13, 8, 4, COLORS.wood)
     drawLine(pixels, 8, 7, 5, 4, COLORS.green)

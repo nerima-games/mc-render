@@ -168,7 +168,7 @@ describe('block texture generation', () => {
       'crafting-table', 'chest', 'dispenser', 'dropper', 'rail', 'powered-rail',
       'pressure-plate', 'lever', 'observer', 'repeater', 'comparator', 'furrow', 'redstone-wire',
       'redstone-torch', 'portal-frame', 'portal-frame-filled', 'door',
-      'door-open', 'cauldron', 'water-cauldron', 'tnt-wrap', 'brewing-stand',
+      'door-open', 'cauldron', 'water-cauldron', 'tnt-wrap', 'brewing-stand', 'smoker', 'blast-furnace',
     ]))
   })
 
