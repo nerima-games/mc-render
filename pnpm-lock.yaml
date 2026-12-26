@@ -175,8 +175,8 @@ importers:
   .:
     dependencies:
       '@nerima-games/mc-kernel':
-        specifier: 0.22.0
-        version: 0.22.0
+        specifier: 0.24.0
+        version: 0.24.0
       '@nerima-games/mc-meshing':
         specifier: 0.7.0
         version: 0.7.0
@@ -559,8 +559,8 @@ packages:
     resolution: {integrity: sha512-bESVzRxez+Z1bDdHxKQakLXjRS+lOriExskbVXJUvRz72GT6X+Pz69oo3RGgswX+I08nkFqI2tVqwB5Qvptx8g==, tarball: https://npm.pkg.github.com/download/@nerima-games/mc-kernel/0.17.0/65885798e5a5d4ca0cea4b53b09a702fa0e5eb19}
     engines: {node: '>=24.0.0', pnpm: '>=11.24.0'}
 
-  '@nerima-games/mc-kernel@0.22.0':
-    resolution: {integrity: sha512-OCTcFr+pk7UOKsZj9uHnxi+QVG0S95rMpegmQgNflE10OLuU1T2z3Sg/RiW6T3tVHAxha4f3j1aveVVQmg2rFQ==, tarball: https://npm.pkg.github.com/download/@nerima-games/mc-kernel/0.22.0/83e3b0692b055ff72cb9c0ff13de29649cec0ec8}
+  '@nerima-games/mc-kernel@0.24.0':
+    resolution: {integrity: sha512-MGt2MLR7AgQcmSNJBiCq7XeK8CSQ7J4Xp6RGrMC7uRrvkNnArpWPCy4N7G5p6FGQAlU4PlnVOvOy8MpQjjNy+Q==, tarball: https://npm.pkg.github.com/download/@nerima-games/mc-kernel/0.24.0/13198e72cdb116c43093df6eaee03b2364e61692}
     engines: {node: '>=24.0.0', pnpm: '>=11.24.0'}
 
   '@nerima-games/mc-meshing@0.7.0':
@@ -1838,7 +1838,7 @@ snapshots:
     dependencies:
       effect: 4.0.5
 
-  '@nerima-games/mc-kernel@0.22.0':
+  '@nerima-games/mc-kernel@0.24.0':
     dependencies:
       effect: 4.0.5
 

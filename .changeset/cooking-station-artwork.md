@@ -2,4 +2,4 @@
 "@nerima-games/mc-render": patch
 ---
 
-Draw the smoker, the blast furnace, and the smooth stone item, and turn the front of both stations toward their facing state.
+Draw the smoker, the blast furnace, and the smooth stone item, and turn the front of both stations toward their facing state. Upgrade together with mc-kernel 0.24.0: loading throws when the icon count and the kernel's item count differ.
