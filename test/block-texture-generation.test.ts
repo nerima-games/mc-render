@@ -376,6 +376,33 @@ describe('block texture generation', () => {
     }
   })
 
+  it('keeps transparent gaps and a dark-red majority in every nether wart stage', () => {
+    const result = artifacts()
+    const stages = result.manifestData.variants['nether_wart_crop'] ?? []
+    expect(stages).toHaveLength(3)
+    for (const tile of stages) {
+      const content = tileContent(result.rgba, tile)
+      let separatedRows = 0
+      let visible = 0
+      let dark = 0
+      for (let y = 0; y < 16; y += 1) {
+        const alpha = Array.from({ length: 16 }, (_, x) => content[(y * 16 + x) * 4 + 3] ?? 0)
+        const first = alpha.findIndex((value) => value > 0)
+        const last = alpha.findLastIndex((value) => value > 0)
+        if (first >= 0 && alpha.slice(first, last + 1).includes(0)) separatedRows += 1
+        for (let x = 0; x < 16; x += 1) {
+          const offset = (y * 16 + x) * 4
+          if (content[offset + 3] !== 0) {
+            visible += 1
+            if ((content[offset] ?? 255) < 0xd8) dark += 1
+          }
+        }
+      }
+      expect(separatedRows).toBeGreaterThanOrEqual(2)
+      expect(dark).toBeGreaterThan(visible / 2)
+    }
+  })
+
   it('renders wheat stage zero shorter than a later stage while reusing its top tile', () => {
     const result = artifacts()
     const wheatStages = result.manifestData.variants['wheat_crop']

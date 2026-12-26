@@ -654,12 +654,14 @@ const renderStalk: PatternRenderer = (context) => {
 const renderNetherWart: PatternRenderer = ({ growthStage, set }) => {
   const progress = growthProgress(growthStage)
   const top = 10 - Math.round(progress * 6)
-  const baseWidths = [4, 6, 8, 10, 10, 6] as const
   for (let y = top; y < 16; y += 1) {
-    const width = y < 10 ? 4 + Math.round(progress * 4) : (baseWidths[y - 10] ?? 0) + Math.round(progress * 2)
-    const left = Math.floor((16 - width) / 2)
-    for (let x = left; x < left + width; x += 1) {
-      set(x, y, (x + y) % 4 === 0 ? 4 : (x + y) % 3 === 0 ? 2 : 3)
+    const row = y - top
+    if (row % 4 === 3) continue
+    const left = 1 + Math.floor(row / 4) % 2
+    for (let x = left; x < left + 12; x += 1) {
+      if ((x - left) % 4 !== 3) {
+        set(x, y, (x + y) % 7 === 0 ? 2 : 1)
+      }
     }
   }
 }
