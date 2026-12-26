@@ -59,6 +59,7 @@ type RenderEntity = {
   readonly facingRadians?: number
   /** Pure animation input used to derive part transforms deterministically. */
   readonly animation?: MobAnimationInput
+  readonly endermanState?: Readonly<{ angry: boolean }>
   /** State projection for a `wither` entity, compatible with mc-sim. */
   readonly witherState?: WitherVisualStateInput
   /** Projectile projection for a `wither_skull` entity, compatible with mc-sim. */
@@ -147,6 +148,13 @@ const copiedItemId = (entity: RenderEntity): Pick<RenderEntity, 'itemId'> => {
   return { itemId: entity.itemId }
 }
 
+const copiedEndermanState = (entity: RenderEntity): Pick<RenderEntity, 'endermanState'> => {
+  if (entity.endermanState === undefined) {
+    return {}
+  }
+  return { endermanState: { ...entity.endermanState } }
+}
+
 /** Detach mutable source projections before the renderer stores them for reconciliation. */
 export const copyRenderEntity = (entity: RenderEntity): RenderEntity => ({
   feetPosition: { ...entity.feetPosition },
@@ -159,6 +167,7 @@ export const copyRenderEntity = (entity: RenderEntity): RenderEntity => ({
   ...copiedPitchRadians(entity),
   ...copiedFacingRadians(entity),
   ...copiedAnimation(entity),
+  ...copiedEndermanState(entity),
   ...copiedWitherState(entity),
   ...copiedWitherSkullProjectile(entity),
 })
@@ -656,6 +665,68 @@ const knownMobVisualKinds = new Set<string>(MOB_VISUAL_KINDS)
 
 const isMobVisualKind = (kind: string): kind is MobVisualKind => knownMobVisualKinds.has(kind)
 
+const ENDERMAN_HEAD_LIFT_UNITS = 5
+const ENDERMAN_HEAD_HEIGHT_UNITS = 8
+const ENDERMAN_JAW_HEIGHT_UNITS = 3
+const ENDERMAN_MOUTH_RED = 4
+const ENDERMAN_MOUTH_GREEN = 3
+const ENDERMAN_MOUTH_BLUE = 5
+const HALF_HEIGHT_DIVISOR = 2
+
+const endermanJaw = (head: MobVisualPartPlan): MobVisualPartPlan => {
+  const [headWidth, headHeight, headDepth] = head.size
+  const [headX, headY, headZ] = head.center
+  const [, , angle] = head.rotation
+  const jawHeight = headHeight * ENDERMAN_JAW_HEIGHT_UNITS / ENDERMAN_HEAD_HEIGHT_UNITS
+  const jawOffset = (headHeight - jawHeight) / HALF_HEIGHT_DIVISOR
+  return {
+    ...head,
+    center: [headX + Math.sin(angle) * jawOffset, headY - Math.cos(angle) * jawOffset, headZ],
+    id: 'jaw',
+    size: [headWidth, jawHeight, headDepth],
+  }
+}
+
+const endermanMouth = (head: MobVisualPartPlan): MobVisualPartPlan => {
+  const [width, height, depth] = head.size
+  return {
+    ...head,
+    color: [ENDERMAN_MOUTH_RED, ENDERMAN_MOUTH_GREEN, ENDERMAN_MOUTH_BLUE],
+    id: 'mouth',
+    size: [width, height * (ENDERMAN_HEAD_LIFT_UNITS - ENDERMAN_JAW_HEIGHT_UNITS) / ENDERMAN_HEAD_HEIGHT_UNITS, depth],
+  }
+}
+
+const buildAngryEndermanParts = (parts: ReadonlyArray<MobVisualPartPlan>, head: MobVisualPartPlan): ReadonlyArray<MobVisualPartPlan> => {
+  const [, headHeight] = head.size
+  const [, , angle] = head.rotation
+  const lift = headHeight * ENDERMAN_HEAD_LIFT_UNITS / ENDERMAN_HEAD_HEIGHT_UNITS
+  const offsetX = -Math.sin(angle) * lift
+  const offsetY = Math.cos(angle) * lift
+  return [...parts.map((part) => {
+    if (part.id !== 'head' && part.role !== 'eye') {
+      return part
+    }
+    const [x, y, z] = part.center
+    return { ...part, center: [x + offsetX, y + offsetY, z] as const }
+  }), endermanJaw(head), endermanMouth(head)]
+}
+
+export const angryEndermanParts = (parts: ReadonlyArray<MobVisualPartPlan>): ReadonlyArray<MobVisualPartPlan> => {
+  const head = parts.find((part) => part.id === 'head')
+  if (head === undefined) {
+    return parts
+  }
+  return buildAngryEndermanParts(parts, head)
+}
+
+const endermanPartsFor = (entity: RenderEntity, parts: ReadonlyArray<MobVisualPartPlan>): ReadonlyArray<MobVisualPartPlan> => {
+  if (entity.kind === 'enderman' && entity.endermanState?.angry === true) {
+    return angryEndermanParts(parts)
+  }
+  return parts
+}
+
 const planCatalogEntityVisual = (
   entity: RenderEntity,
   facingRadians: number,
@@ -686,7 +757,7 @@ const planDefaultEntityVisual = (
   }
   return Result.map(mobVisual, (visual) => ({
     facingRadians,
-    parts: visual.parts,
+    parts: endermanPartsFor(entity, visual.parts),
     position: entity.feetPosition,
   }))
 }

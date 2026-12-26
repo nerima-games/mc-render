@@ -1050,6 +1050,21 @@ describe('chunk geometry in the scene', () => {
 })
 
 describe('entity meshes in the scene', () => {
+  it.effect('adds and removes the angry enderman jaw as the state changes', () =>
+    Effect.gen(function* () {
+      const three = makeFakeThree()
+      const renderer = yield* makeWorldRenderer(three, FAKE_CANVAS, VIEWPORT)
+      const entity = { id: 'enderman', kind: 'enderman', feetPosition: { x: 0, y: 0, z: 0 } }
+      yield* renderer.syncEntities([entity])
+      const calmCount = sceneObjects(three).length
+      yield* renderer.syncEntities([{ ...entity, endermanState: { angry: true } }])
+      expect(sceneObjects(three)).toHaveLength(calmCount + 2)
+      yield* renderer.syncEntities([{ ...entity, endermanState: { angry: false } }])
+      expect(sceneObjects(three)).toHaveLength(calmCount)
+      yield* renderer.dispose
+    }),
+  )
+
   it.effect('uses the host entity material and atlas UVs on six cube faces', () =>
     Effect.gen(function* () {
       const three = makeFakeThree()
@@ -1205,6 +1220,14 @@ describe('entity meshes in the scene', () => {
       yield* renderer.dispose
     }),
   )
+
+  it('validates enderman state without accepting extra or malformed fields', () => {
+    const base = { id: 'enderman', kind: 'enderman', feetPosition: { x: 0, y: 0, z: 0 } }
+    expect(Result.isSuccess(decodeRenderEntities([{ ...base, endermanState: { angry: true } }]))).toBe(true)
+    for (const endermanState of [{ angry: 'true' }, {}, { angry: true, extra: true }, null]) {
+      expect(Result.isFailure(decodeRenderEntities([{ ...base, endermanState }]))).toBe(true)
+    }
+  })
 
   it('accepts generated finite entity poses, orientation, animation, and paired light', () => {
     const finitePosition = FastCheck.double({ min: -1000, max: 1000, noNaN: true, noDefaultInfinity: true })
