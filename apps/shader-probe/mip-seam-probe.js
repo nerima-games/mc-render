@@ -7,7 +7,9 @@ const canvas = document.createElement('canvas')
 canvas.width = SIZE
 canvas.height = SIZE
 const gl = canvas.getContext('webgl2')
-if (gl === null) throw new Error('WebGL2 unavailable for mip seam probe')
+if (gl === null) {
+  throw new Error('WebGL2 unavailable for mip seam probe')
+}
 
 const vertexSource = `#version 300 es
 in vec2 position;
@@ -30,19 +32,27 @@ out vec4 outputColor;
 
 const compile = (type, source) => {
   const shader = gl.createShader(type)
-  if (shader === null) throw new Error('Cannot allocate shader')
+  if (shader === null) {
+    throw new Error('Cannot allocate shader')
+  }
   gl.shaderSource(shader, source)
   gl.compileShader(shader)
-  if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(shader))
+  if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
+    throw new Error(gl.getShaderInfoLog(shader))
+  }
   return shader
 }
 
 const program = gl.createProgram()
-if (program === null) throw new Error('Cannot allocate program')
+if (program === null) {
+  throw new Error('Cannot allocate program')
+}
 gl.attachShader(program, compile(gl.VERTEX_SHADER, vertexSource))
 gl.attachShader(program, compile(gl.FRAGMENT_SHADER, fragmentPrefix + chunkFragmentShader()))
 gl.linkProgram(program)
-if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(program))
+if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+  throw new Error(gl.getProgramInfoLog(program))
+}
 gl.useProgram(program)
 
 const buffer = gl.createBuffer()
@@ -86,9 +96,9 @@ for (let coordinate = 0; coordinate < SIZE; coordinate += 1) {
     redCount += Number(pixels[offset] === 255 && pixels[offset + 1] === 0)
   }
 }
-const MINIFIED_SIZE = 8
+const MINIFIED_SIZE = 4
 gl.viewport(0, 0, MINIFIED_SIZE, MINIFIED_SIZE)
 gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
 const minified = new Uint8Array(RGBA)
-gl.readPixels(2, 2, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, minified)
+gl.readPixels(1, 1, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, minified)
 document.body.dataset['mipSeamProbe'] = JSON.stringify({ greenCount, redCount, minifiedGreen: minified[1] > minified[0], error: gl.getError() })
