@@ -1058,7 +1058,7 @@ describe('entity meshes in the scene', () => {
       yield* renderer.syncEntities([entity])
       const calmCount = sceneObjects(three).length
       yield* renderer.syncEntities([{ ...entity, endermanState: { angry: true } }])
-      expect(sceneObjects(three)).toHaveLength(calmCount + 1)
+      expect(sceneObjects(three)).toHaveLength(calmCount + 2)
       yield* renderer.syncEntities([{ ...entity, endermanState: { angry: false } }])
       expect(sceneObjects(three)).toHaveLength(calmCount)
       yield* renderer.dispose

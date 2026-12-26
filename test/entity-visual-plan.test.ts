@@ -32,6 +32,13 @@ const expectVisualShape = (source: RenderEntity, expected: unknown): void => {
 }
 
 describe('entity visual planning', () => {
+  it('detaches the enderman state when copying an entity', () => {
+    const source = entity({ kind: 'enderman', endermanState: { angry: true } })
+    const copy = copyRenderEntity(source)
+    expect(copy).toStrictEqual(source)
+    expect(copy.endermanState).not.toBe(source.endermanState)
+  })
+
   it('opens an angry enderman mouth while leaving calm and other mobs unchanged', () => {
     const visual = (input: Partial<RenderEntity>) => Result.getOrThrow(planEntityVisual(entity(input)))
     const calm = visual({ kind: 'enderman' })
@@ -43,6 +50,7 @@ describe('entity visual planning', () => {
     const angryHead = angry.parts.find((part) => part.id === 'head')!
     expect(angryHead.center[1] - calmHead.center[1]).toBeCloseTo(calmHead.size[1] * 5 / 8)
     expect(angry.parts.find((part) => part.id === 'jaw')).toBeDefined()
+    expect(angry.parts.find((part) => part.id === 'mouth')).toBeDefined()
     for (const id of ['left-eye', 'right-eye']) {
       expect(angry.parts.find((part) => part.id === id)!.center[1] - calm.parts.find((part) => part.id === id)!.center[1])
         .toBeCloseTo(calmHead.size[1] * 5 / 8)

@@ -668,6 +668,9 @@ const isMobVisualKind = (kind: string): kind is MobVisualKind => knownMobVisualK
 const ENDERMAN_HEAD_LIFT_UNITS = 5
 const ENDERMAN_HEAD_HEIGHT_UNITS = 8
 const ENDERMAN_JAW_HEIGHT_UNITS = 3
+const ENDERMAN_MOUTH_RED = 4
+const ENDERMAN_MOUTH_GREEN = 3
+const ENDERMAN_MOUTH_BLUE = 5
 const HALF_HEIGHT_DIVISOR = 2
 
 const endermanJaw = (head: MobVisualPartPlan): MobVisualPartPlan => {
@@ -684,11 +687,18 @@ const endermanJaw = (head: MobVisualPartPlan): MobVisualPartPlan => {
   }
 }
 
-const angryEndermanParts = (parts: ReadonlyArray<MobVisualPartPlan>): ReadonlyArray<MobVisualPartPlan> => {
-  const head = parts.find((part) => part.id === 'head')
-  if (head === undefined) {
-    return parts
+const endermanMouth = (head: MobVisualPartPlan): MobVisualPartPlan => {
+  const [width, height, depth] = head.size
+  return {
+    ...head,
+    color: [ENDERMAN_MOUTH_RED, ENDERMAN_MOUTH_GREEN, ENDERMAN_MOUTH_BLUE],
+    id: 'mouth',
+    size: [width, height * (ENDERMAN_HEAD_LIFT_UNITS - ENDERMAN_JAW_HEIGHT_UNITS) / ENDERMAN_HEAD_HEIGHT_UNITS, depth],
   }
+}
+
+const angryEndermanParts = (parts: ReadonlyArray<MobVisualPartPlan>): ReadonlyArray<MobVisualPartPlan> => {
+  const head = parts.find((part) => part.id === 'head')!
   const [, headHeight] = head.size
   const [, , angle] = head.rotation
   const lift = headHeight * ENDERMAN_HEAD_LIFT_UNITS / ENDERMAN_HEAD_HEIGHT_UNITS
@@ -700,7 +710,7 @@ const angryEndermanParts = (parts: ReadonlyArray<MobVisualPartPlan>): ReadonlyAr
     }
     const [x, y, z] = part.center
     return { ...part, center: [x + offsetX, y + offsetY, z] as const }
-  }), endermanJaw(head)]
+  }), endermanJaw(head), endermanMouth(head)]
 }
 
 const endermanPartsFor = (entity: RenderEntity, parts: ReadonlyArray<MobVisualPartPlan>): ReadonlyArray<MobVisualPartPlan> => {
