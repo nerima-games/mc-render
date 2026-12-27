@@ -90,6 +90,22 @@ const ORIENTED: ReadonlyArray<readonly [BlockType, ReadonlyArray<BlockStateFacin
 ]
 
 describe('oriented block faces', () => {
+  it.each([
+    'spruce_log', 'spruce_leaves',
+    'jungle_log', 'jungle_leaves',
+    'acacia_log', 'acacia_leaves',
+  ] satisfies ReadonlyArray<BlockType>)('%s meshes as an isolated block', (block) => {
+    const blockId = BlockId(Option.getOrThrow(blockIdOf(block)))
+    const blocks = emptyBlocks()
+    setBlockAt(blocks, LocalAxis(CELL), BlockAxis(CELL), LocalAxis(CELL), blockId)
+    const layers = Result.getOrThrow(meshChunk(
+      { blocks, coord: chunkCoord(0, 0), height: 256 },
+      {},
+      KERNEL_MESH_CONFIG,
+    ))
+    expect(layers.opaque.length + layers.transparentSolid.length + layers.specialBlocks.length).toBeGreaterThan(0)
+  })
+
   it.each(CASES)('%s facing %s shows its face images by orientation', (block, facing, roles) => {
     expect(facesOf(block, facing)).toStrictEqual(expected(block, roles))
   })
