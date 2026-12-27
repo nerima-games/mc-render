@@ -119,7 +119,7 @@ describe('block shape meshing', () => {
       const lookup = quadTileForLookup(() => 'end_rod')
       const top = Result.getOrThrow(lookup(quad))
       expect(top).not.toBe(Result.getOrThrow(lookup({ ...quad, textureRole: 'side' })))
-      const tileByRole = quadTileFromResolver((_id, role) => lookup({ ...quad, textureRole: role }))
+      const tileByRole = quadTileFromResolver((_id, role, ..._textureStage) => lookup({ ...quad, textureRole: role }))
       const direct = buildBlockShapeGeometry([quad], 0, 0, undefined, (face) => Result.getOrThrow(lookup(face)))
       const resolved = Result.getOrThrow(buildBlockShapeGeometry([quad], 0, 0, undefined, { resolve: tileByRole }))
       expect([...direct.uvs]).toEqual(expected)
