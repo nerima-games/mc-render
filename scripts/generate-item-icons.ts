@@ -869,6 +869,17 @@ const renderDye = (pixels: Uint8Array, color: Rgba): void => {
   setPixel(pixels, 9, 9, COLORS.ink)
 }
 
+const renderRedstoneDust = (pixels: Uint8Array): void => {
+  drawRect(pixels, 5, 7, 6, 5, COLORS.red)
+  drawRect(pixels, 7, 5, 3, 8, COLORS.red)
+  drawRect(pixels, 3, 10, 2, 2, COLORS.red)
+  drawRect(pixels, 11, 9, 2, 2, COLORS.red)
+  setPixel(pixels, 6, 6, COLORS.ink)
+  setPixel(pixels, 9, 8, COLORS.white)
+  setPixel(pixels, 4, 7, COLORS.red)
+  setPixel(pixels, 12, 6, COLORS.red)
+}
+
 const renderFishingRod = (pixels: Uint8Array): void => {
   drawLine(pixels, 3, 13, 6, 10, COLORS.wood)
   drawLine(pixels, 4, 14, 7, 10, COLORS.ink)
@@ -1271,13 +1282,15 @@ const renderOre = (pixels: Uint8Array, item: string, color: Rgba): void => {
 }
 
 const renderNonCubePlaceableIcon = (item: string): boolean =>
-  item.endsWith('_banner') || item === 'hopper' || item === 'anvil'
+  item.endsWith('_banner') || item === 'hopper' || item === 'anvil' || item === 'redstone_dust'
 
 const renderNonPlaceableIcon = (item: string): Uint8Array => {
   const pixels = new Uint8Array(TILE_PIXELS * TILE_PIXELS * CHANNELS)
   const color = colorFor(item)
   if (item.endsWith('_banner')) {
     renderBanner(pixels, color)
+  } else if (item === 'redstone_dust') {
+    renderRedstoneDust(pixels)
   } else if (item.endsWith('_dye')) {
     renderDye(pixels, color)
   } else if (item === 'arrow') {

@@ -4,7 +4,7 @@ import { EntityRenderProgressSchema } from '../src/domain/entity-render-input'
 import { planMobVisual } from '../src/domain/mob-visual'
 import { itemIconUvForItemId } from '../src/domain/item-icon-map'
 import { planWitherSkullVisual, planWitherVisual } from '../src/domain/wither-visual'
-import { copyRenderEntity, planEntityVisual } from '../src/application/entity-visual-plan'
+import { angryEndermanParts, copyRenderEntity, planEntityVisual } from '../src/application/entity-visual-plan'
 
 const position = { x: 4, y: 70, z: -2 }
 const entityRenderProgress = Schema.decodeUnknownSync(EntityRenderProgressSchema)
@@ -32,6 +32,49 @@ const expectVisualShape = (source: RenderEntity, expected: unknown): void => {
 }
 
 describe('entity visual planning', () => {
+  it('keeps parts unchanged if an enderman visual has no head', () => {
+    const parts = resolvedMobPlan('enderman', { state: 'idle' }).parts.filter((part) => part.id !== 'head')
+    expect(angryEndermanParts(parts)).toBe(parts)
+  })
+
+  it('detaches the enderman state when copying an entity', () => {
+    const source = entity({ kind: 'enderman', endermanState: { angry: true } })
+    const copy = copyRenderEntity(source)
+    expect(copy).toStrictEqual(source)
+    expect(copy.endermanState).not.toBe(source.endermanState)
+  })
+
+  it('opens an angry enderman mouth while leaving calm and other mobs unchanged', () => {
+    const visual = (input: Partial<RenderEntity>) => Result.getOrThrow(planEntityVisual(entity(input)))
+    const calm = visual({ kind: 'enderman' })
+    const explicitlyCalm = visual({ kind: 'enderman', endermanState: { angry: false } })
+    const angry = visual({ kind: 'enderman', endermanState: { angry: true } })
+    expect(explicitlyCalm).toStrictEqual(calm)
+    expect(visual({ kind: 'zombie', endermanState: { angry: true } })).toStrictEqual(visual({ kind: 'zombie' }))
+    const calmHead = calm.parts.find((part) => part.id === 'head')!
+    const angryHead = angry.parts.find((part) => part.id === 'head')!
+    expect(angryHead.center[1] - calmHead.center[1]).toBeCloseTo(calmHead.size[1] * 5 / 8)
+    expect(angry.parts.find((part) => part.id === 'jaw')).toBeDefined()
+    expect(angry.parts.find((part) => part.id === 'mouth')).toBeDefined()
+    for (const id of ['left-eye', 'right-eye']) {
+      expect(angry.parts.find((part) => part.id === id)!.center[1] - calm.parts.find((part) => part.id === id)!.center[1])
+        .toBeCloseTo(calmHead.size[1] * 5 / 8)
+    }
+  })
+  it('stacks the angry enderman jaw, mouth and head without gaps', () => {
+    const calm = Result.getOrThrow(planEntityVisual(entity({ kind: 'enderman' })))
+    const angry = Result.getOrThrow(planEntityVisual(entity({ kind: 'enderman', endermanState: { angry: true } })))
+    const calmHead = calm.parts.find((part) => part.id === 'head')!
+    const head = angry.parts.find((part) => part.id === 'head')!
+    const jaw = angry.parts.find((part) => part.id === 'jaw')!
+    const mouth = angry.parts.find((part) => part.id === 'mouth')!
+    expect(jaw.size[1]).toBeLessThan(calmHead.size[1])
+    expect(mouth.size[1]).toBeGreaterThan(0)
+    expect(jaw.center[1] - jaw.size[1] / 2).toBeCloseTo(calmHead.center[1] - calmHead.size[1] / 2)
+    expect(jaw.center[1] + jaw.size[1] / 2).toBeCloseTo(mouth.center[1] - mouth.size[1] / 2)
+    expect(mouth.center[1] + mouth.size[1] / 2).toBeCloseTo(head.center[1] - head.size[1] / 2)
+    expect(mouth.color).not.toStrictEqual(head.color)
+  })
   it('plans an item as a small gold cube at the entity position', () => {
     expectVisualShape(entity({ category: 'item', facingRadians: Math.PI / 2 }), {
       facingRadians: Math.PI / 2,
