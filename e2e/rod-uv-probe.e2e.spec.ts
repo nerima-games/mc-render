@@ -7,7 +7,7 @@ test('compares the same rod faces using old and candidate UV coordinates', async
   await expect(page.locator('body')).toHaveAttribute('data-rod-uv-probe', 'done')
   const names = ['end_rod-old', 'end_rod-candidate', 'redstone_torch-old', 'redstone_torch-candidate']
   const images = await Promise.all(names.map((name) =>
-    page.locator(`#${name}`).evaluate((canvas: HTMLCanvasElement) => canvas.toDataURL('image/png')),
+    page.locator(`#${name}`).evaluate((canvas: { toDataURL: (type: string) => string }) => canvas.toDataURL('image/png')),
   ))
   await mkdir('rod-uv-captures', { recursive: true })
   await Promise.all(images.map((image, index) =>
