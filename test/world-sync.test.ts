@@ -13,9 +13,9 @@
  * as nothing, and so reads as "the world generator only made one chunk".
  */
 import { describe, expect, it } from '@effect/vitest'
-import { Effect, Fiber, Ref, Result, Schema } from 'effect'
+import { Effect, Fiber, Option, Ref, Result, Schema } from 'effect'
 import * as FastCheck from 'fast-check'
-import { BLOCK_IDS, BlockAxis, LocalAxis } from '@nerima-games/mc-kernel'
+import { BLOCK_IDS, BlockAxis, LocalAxis, blockIdOf } from '@nerima-games/mc-kernel'
 import type { Chunk } from '@nerima-games/mc-worldgen'
 import { emptyBlocks, setBlockAt } from '@nerima-games/mc-worldgen/testing'
 import {
@@ -43,8 +43,9 @@ import {
   type BudgetedDirtySourceInputError,
 } from '../src/application/world-sync'
 import { CHUNK_SIZE } from '@nerima-games/mc-meshing'
-import type { CrossPlantQuad, GeometryQuad, MeshQuad, QuadColor } from '../src/domain/chunk-geometry'
+import type { CrossPlantQuad, GeometryQuad, MeshQuad, QuadColor, SpecialBlockQuad } from '../src/domain/chunk-geometry'
 import { TILE_BY_BLOCK_NAME, quadTileForLookup } from '../src/domain/block-texture-map'
+import { AtlasTileIndexSchema } from '../src/domain/texture-atlas'
 import { FAKE_CANVAS, makeFakeThree } from './support/fake-three'
 import { blockId, chunkCoord } from './support/kernel-brands'
 import { WorkerCountSchema } from '../src/domain/worker-parallelism.js'
@@ -124,6 +125,43 @@ describe('chunkOrigin', () => {
 })
 
 describe('syncWorld', () => {
+  it.effect('routes cutout special faces separately from opaque special faces', () =>
+    Effect.gen(function* () {
+      const kinds = { end_rod: 'blockModel', redstone_torch: 'blockModel', redstone_wire: 'redstoneWire', stone_button: 'stoneButton' } as const
+      const registered: ReadonlyArray<SpecialBlockQuad> = (['end_rod', 'redstone_torch', 'redstone_wire', 'stone_button'] as const).map((name) => ({
+        blockId: Option.getOrThrow(blockIdOf(name)),
+        kind: kinds[name],
+        direction: 'zPos' as const, nx: 0, ny: 0, nz: 1, role: 'side' as const,
+        vertices: [[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0]] as const,
+      } as const))
+      const unknown: SpecialBlockQuad = {
+        blockId: blockId(65535), kind: 'blockModel', direction: 'zPos', nx: 0, ny: 0, nz: 1, role: 'side',
+        vertices: [[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0]],
+      }
+      const faces = [...registered, unknown]
+      const tile = (face: GeometryQuad) => Schema.decodeUnknownSync(AtlasTileIndexSchema)(
+        faces.findIndex((candidate) => candidate.blockId === face.blockId),
+      )
+      for (const options of [{ tile }, { tileLookup: (face: GeometryQuad) => Result.succeed(tile(face)) }]) {
+        const updates: Array<ChunkGeometryUpdate> = []
+        const renderer = {
+          removeChunk: () => Effect.void,
+          setChunks: (batch: ReadonlyArray<ChunkGeometryUpdate>) => Effect.sync(() => updates.push(...batch)),
+        } as unknown as WorldRenderer
+        const source: DirtySource = { drain: Effect.succeed({ changed: [chunkCoord(0, 0)], removed: [] }) }
+        const mesh = Object.assign([], {
+          specialBlocks: faces,
+          renderLayers: { opaque: [], cutout: [], transparentSolid: [], water: [] },
+        })
+        yield* syncWorld(renderer, source, () => Effect.succeed(mesh), options)
+        expect(updates[0]?.buffers.quadCount).toBe(2)
+        expect(updates[0]?.cutoutBuffers?.quadCount).toBe(3)
+        expect(new Set(updates[0]?.buffers.tileIndices)).toEqual(new Set([3, 4]))
+        expect(new Set(updates[0]?.cutoutBuffers?.tileIndices)).toEqual(new Set([0, 1, 2]))
+      }
+    }),
+  )
+
   it.effect('records typed faults when present mesh fields are unreadable', () =>
     Effect.gen(function* () {
       const three = makeFakeThree()

@@ -15,7 +15,7 @@ import {
   type MeshQuad,
 } from '../src/domain/chunk-geometry'
 import { BLOCK_SHAPE_BOUNDS, meshBlockShapes } from '../src/domain/block-shapes'
-import { quadTileForLookup } from '../src/domain/block-texture-map'
+import { quadTileForLookup, quadTileFromResolver } from '../src/domain/block-texture-map'
 import {
   isBlockShapeQuad,
   isCrossPlantQuad,
@@ -111,6 +111,29 @@ const doorSpecialQuad = (): SpecialBlockQuad => ({
 })
 
 describe('block shape meshing', () => {
+  it.effect('preserves special face UVs and texture roles for both tile paths', () =>
+    Effect.sync(() => {
+      const uv = [[0.25, 0.5], [0.75, 0.5], [0.75, 1], [0.25, 1]] as const
+      const quad: SpecialBlockQuad = { ...doorSpecialQuad(), uv, textureRole: 'top' }
+      const expected = uv.flat()
+      const lookup = quadTileForLookup(() => 'end_rod')
+      const top = Result.getOrThrow(lookup(quad))
+      expect(top).not.toBe(Result.getOrThrow(lookup({ ...quad, textureRole: 'side' })))
+      const tileByRole = quadTileFromResolver((_id, role, ..._textureStage) => lookup({ ...quad, textureRole: role }))
+      const missingRole = { ...quad }
+      Reflect.set(missingRole, 'textureRole', undefined)
+      expect(Result.getOrThrow(tileByRole(missingRole))).toBe(Result.getOrThrow(lookup({ ...quad, textureRole: 'side' })))
+      const direct = buildBlockShapeGeometry([quad], 0, 0, undefined, (face) => Result.getOrThrow(lookup(face)))
+      const resolved = Result.getOrThrow(buildBlockShapeGeometry([quad], 0, 0, undefined, { resolve: tileByRole }))
+      expect([...direct.uvs]).toEqual(expected)
+      expect([...resolved.uvs]).toEqual(expected)
+      expect([...direct.tileIndices]).toEqual([...resolved.tileIndices])
+      expect([...resolved.tileIndices]).toEqual([top, top, top, top])
+      const fallback = buildBlockShapeGeometry([doorSpecialQuad()])
+      expect([...fallback.uvs]).not.toEqual(expected)
+    }),
+  )
+
   it.effect('carries redstone power into rendered geometry', () =>
     Effect.sync(() => {
       const tile = quadTileForLookup(() => 'redstone_wire')

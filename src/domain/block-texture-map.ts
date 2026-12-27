@@ -701,7 +701,12 @@ const quadTileForRole = (
 }
 
 export const quadTileFromResolver = (resolve: TileIndexLookup): QuadTileLookup =>
-  (quad) => quadTileForRole(resolve, quad, quad.role)
+  (quad) => {
+    if ('textureRole' in quad) {
+      return quadTileForRole(resolve, quad, quad.textureRole ?? quad.role)
+    }
+    return quadTileForRole(resolve, quad, quad.role)
+  }
 
 const redstoneWireTile = (rawPower: unknown, role: FaceRole): Result.Result<AtlasTileIndex, BlockTextureLookupError> => {
   let power = rawPower
