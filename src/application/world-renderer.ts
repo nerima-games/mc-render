@@ -941,6 +941,7 @@ export type RenderEntity = {
   readonly facingRadians?: number
   /** Pure animation input used to derive part transforms deterministically. */
   readonly animation?: MobAnimationInput
+  readonly endermanState?: Readonly<{ angry: boolean }>
   /** State projection for a `wither` entity, compatible with mc-sim. */
   readonly witherState?: WitherVisualStateInput
   /** Projectile projection for a `wither_skull` entity, compatible with mc-sim. */
@@ -953,6 +954,7 @@ type RenderEntityEncoded = Readonly<{
   readonly bodyYawRadians?: number
   readonly category?: EntityRenderCategory
   readonly dimension?: Dimension
+  readonly endermanState?: Readonly<{ angry: boolean }>
   readonly feetPosition: Readonly<{ readonly x: number; readonly y: number; readonly z: number }>
   readonly facingRadians?: number
   readonly headYawRadians?: number
@@ -981,6 +983,7 @@ export const RenderEntitySchema: Schema.Codec<RenderEntity, RenderEntityEncoded>
   bodyYawRadians: Schema.optionalKey(EntityRenderYawRadiansSchema),
   category: Schema.optionalKey(Schema.Literals(['hostile', 'passive', 'item'])),
   dimension: Schema.optionalKey(Schema.Literals(['overworld', 'nether', 'end'])),
+  endermanState: Schema.optionalKey(Schema.Struct({ angry: Schema.Boolean })),
   facingRadians: Schema.optionalKey(EntityRenderYawRadiansSchema),
   feetPosition: RenderEntityPositionSchema,
   headYawRadians: Schema.optionalKey(EntityRenderYawRadiansSchema),
@@ -1734,6 +1737,13 @@ const copiedWitherSkullProjectile = (entity: RenderEntity): Pick<RenderEntity, '
   }
 }
 
+const copiedEndermanState = (entity: RenderEntity): Pick<RenderEntity, 'endermanState'> => {
+  if (entity.endermanState === undefined) {
+    return {}
+  }
+  return { endermanState: { ...entity.endermanState } }
+}
+
 const copyEntity = (entity: RenderEntity): RenderEntity => ({
   feetPosition: { ...entity.feetPosition },
   id: entity.id,
@@ -1743,6 +1753,7 @@ const copyEntity = (entity: RenderEntity): RenderEntity => ({
   ...copiedFacingRadians(entity),
   ...copiedEntityFrameFields(entity),
   ...copiedAnimation(entity),
+  ...copiedEndermanState(entity),
   ...copiedWitherState(entity),
   ...copiedWitherSkullProjectile(entity),
 })

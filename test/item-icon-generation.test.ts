@@ -233,4 +233,21 @@ describe('item icon generation', () => {
     const colorCount = new Set(iconPixels(artifacts.rgba, bookshelfTile).map((color) => color.join(','))).size
     expect(colorCount).toBeGreaterThanOrEqual(4)
   })
+
+  it('renders redstone dust independently of the wire block texture', () => {
+    const source = generatedBlockTextures()
+    const original = generatedItemIcons(generateItemIconArtifacts(source))
+    const withoutBlockTextures = generatedItemIcons(generateItemIconArtifacts({ ...source, rgba: new Uint8Array(source.rgba.length) }))
+    const tile = original.manifestData.itemIcons['redstone_dust']
+    expect(tile).toBeDefined()
+    if (tile === undefined) {
+      throw new Error('redstone dust icon is missing')
+    }
+    expect(iconRaster(original.rgba, tile)).toStrictEqual(iconRaster(withoutBlockTextures.rgba, tile))
+    const pixels = iconPixels(original.rgba, tile)
+    expect(pixels.length).toBeGreaterThan(0)
+    expect(pixels.filter(([red, green, blue]) => red !== undefined && green !== undefined && blue !== undefined
+      && red > green * 2 && red > blue * 2).length).toBeGreaterThan(10)
+    expect(pixels.length).toBeLessThan(100)
+  })
 })

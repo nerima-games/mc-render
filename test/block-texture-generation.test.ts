@@ -148,6 +148,24 @@ const RECIPE_GROUPS = ['stone', 'soil-grass', 'wood', 'ore', 'plants', 'liquids'
 const MACHINE_TILE_RANGES: ReadonlyArray<readonly [number, number]> = [[91, 102], [226, 258]]
 
 describe('block texture generation', () => {
+  it('generates sixteen distinct wire colors with an unchanged overlay', () => {
+    const result = artifacts()
+    const variants = result.manifestData.variants['redstone_wire'] ?? []
+    expect(variants).toHaveLength(16)
+    const colors = variants.map((tile) => {
+      const content = tileContent(result.rgba, tile)
+      return Array.from(content.slice(0, 4))
+    })
+    const overlays = variants.map((tile) => {
+      const content = tileContent(result.rgba, tile)
+      return Array.from(content.slice((16 + 1) * 4, (16 + 2) * 4))
+    })
+    expect(new Set(colors.map((color) => color.join(','))).size).toBe(16)
+    expect(new Set(overlays.map((color) => color.join(','))).size).toBe(1)
+    expect(overlays[0]?.[3]).toBe(255)
+    expect(overlays[0]).not.toEqual(colors[0])
+  })
+
   it('produces identical atlas, manifest, and detail PNG bytes for the same recipe input', async () => {
     const first = artifacts()
     const second = await loadAndGenerateBlockTextures()
@@ -361,6 +379,50 @@ describe('block texture generation', () => {
         expect(cropExtraTiles.has(tile)).toBe(false)
         cropExtraTiles.add(tile)
       }
+    }
+  })
+
+  it.each([
+    ['wheat_crop', 7],
+    ['nether_wart_crop', 44],
+  ])('renders enough visible pixels for the first %s stage', (blockName, minimum) => {
+    const result = artifacts()
+    const first = result.manifestData.variants[blockName]?.[0]
+    expect(first).toBeDefined()
+    if (first !== undefined) {
+      expect(visiblePixelCount(result.rgba, first)).toBeGreaterThanOrEqual(minimum)
+    }
+  })
+
+  it('keeps transparent gaps and a dark-red majority in every nether wart stage', () => {
+    const result = artifacts()
+    const stages = result.manifestData.variants['nether_wart_crop'] ?? []
+    expect(stages).toHaveLength(3)
+    for (const tile of stages) {
+      const content = tileContent(result.rgba, tile)
+      expect(Array.from({ length: 16 }, (_, x) => content[(15 * 16 + x) * 4 + 3]).some((alpha) => alpha !== 0)).toBe(true)
+      let separatedRows = 0
+      let visible = 0
+      let dark = 0
+      for (let y = 0; y < 16; y += 1) {
+        const alpha = Array.from({ length: 16 }, (_, x) => content[(y * 16 + x) * 4 + 3] ?? 0)
+        const first = alpha.findIndex((value) => value > 0)
+        const last = alpha.findLastIndex((value) => value > 0)
+        if (first >= 0 && alpha.slice(first, last + 1).includes(0)) {
+          separatedRows += 1
+        }
+        for (let x = 0; x < 16; x += 1) {
+          const offset = (y * 16 + x) * 4
+          if (content[offset + 3] !== 0) {
+            visible += 1
+            if ((content[offset] ?? 255) < 0xd8) {
+              dark += 1
+            }
+          }
+        }
+      }
+      expect(separatedRows).toBeGreaterThanOrEqual(2)
+      expect(dark).toBeGreaterThan(visible / 2)
     }
   })
 

@@ -961,6 +961,17 @@ const processCrossPlantQuadWithResolver = <Failure>(
     writeReverseQuadIndices(context.buffers.indices, indexOffset + INDICES_PER_QUAD, base)
   })
 
+const writeBlockShapeUVs = (uvs: Float32Array, offset: number, quad: BlockShapeQuad | SpecialBlockQuad): void => {
+  if (isSpecialBlockQuad(quad) && quad.uv !== undefined) {
+    for (const [index, [u, v]] of quad.uv.entries()) {
+      uvs[offset + index * UV_COMPONENTS] = u
+      uvs[offset + index * UV_COMPONENTS + 1] = v
+    }
+    return
+  }
+  writeQuadUVs(uvs, offset, geometryQuadUvExtent(quad))
+}
+
 const processBlockShapeQuad = (
   context: ChunkBuildContext,
   quad: BlockShapeQuad | SpecialBlockQuad,
@@ -975,7 +986,7 @@ const processBlockShapeQuad = (
     normal: faceNormal(quad.direction),
     tileIndex: context.tile(quad),
   })
-  writeQuadUVs(context.buffers.uvs, base * UV_COMPONENTS, geometryQuadUvExtent(quad))
+  writeBlockShapeUVs(context.buffers.uvs, base * UV_COMPONENTS, quad)
   writeQuadIndices(context.buffers.indices, quadIndex * INDICES_PER_QUAD, base)
 }
 
@@ -995,7 +1006,7 @@ const processBlockShapeQuadWithResolver = <Failure>(
       normal: faceNormal(quad.direction),
       tileIndex,
     })
-    writeQuadUVs(context.buffers.uvs, base * UV_COMPONENTS, geometryQuadUvExtent(quad))
+    writeBlockShapeUVs(context.buffers.uvs, base * UV_COMPONENTS, quad)
     writeQuadIndices(context.buffers.indices, quadIndex * INDICES_PER_QUAD, base)
   })
 

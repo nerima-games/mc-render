@@ -73,6 +73,9 @@ const LAYOUT_BY_BLOCK: ReadonlyMap<unknown, FaceLayout> = new Map<BlockType, Fac
 
 /** The image role of a quad's face once the block's `facing` state is applied. */
 export const orientedFaceRole = (blockNameOf: BlockNameLookup, quad: GeometryQuad): FaceRole => {
+  if ('textureRole' in quad && quad.textureRole !== undefined) {
+    return quad.textureRole
+  }
   if (!('direction' in quad) || !('blockState' in quad) || quad.blockState?.facing === undefined) {
     return quad.role
   }
