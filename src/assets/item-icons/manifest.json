@@ -11,7 +11,7 @@
     "capacity": 1024,
     "mipLevels": 11
   },
-  "tileCount": 317,
+  "tileCount": 323,
   "provenance": {
     "generator": "scripts/generate-item-icons.ts",
     "source": "Original pixel art drawn by this repository's deterministic generator. Placeable item icons use this repository's generated block texture atlas; all other icons are drawn in code. No third-party or upstream assets are used.",
@@ -334,6 +334,12 @@
     "milk_bucket": 313,
     "smoker": 314,
     "blast_furnace": 315,
-    "smooth_stone": 316
+    "smooth_stone": 316,
+    "spruce_log": 317,
+    "spruce_leaves": 318,
+    "jungle_log": 319,
+    "jungle_leaves": 320,
+    "acacia_log": 321,
+    "acacia_leaves": 322
   }
 }
