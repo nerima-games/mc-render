@@ -1,5 +1,21 @@
 # @nerima-games/mc-render
 
+## 0.23.0
+
+### Minor Changes
+
+- Render an open mouth when an enderman is angry.
+
+### Patch Changes
+
+- Improve the visibility of early wheat and all nether wart growth stages, including mature nether wart.
+
+- Generate and select redstone wire atlas variants for each power level.
+
+- Render cutout special block faces with the cutout material and use texture coordinates and roles supplied by meshing.
+
+- Add textures and item icons for spruce, jungle, and acacia logs and leaves.
+
 ## 0.22.2
 
 ### Patch Changes
