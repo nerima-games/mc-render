@@ -103,7 +103,8 @@ describe('oriented block faces', () => {
       {},
       KERNEL_MESH_CONFIG,
     ))
-    expect(layers.opaque.length + layers.transparentSolid.length + layers.specialBlocks.length).toBeGreaterThan(0)
+    const quads = [...layers.opaque, ...layers.transparentSolid, ...layers.specialBlocks]
+    expect(new Set(quads.map((quad) => quad.direction))).toStrictEqual(new Set(DIRECTIONS))
   })
 
   it.each(CASES)('%s facing %s shows its face images by orientation', (block, facing, roles) => {
