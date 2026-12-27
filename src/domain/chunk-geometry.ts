@@ -965,7 +965,7 @@ const writeBlockShapeUVs = (uvs: Float32Array, offset: number, quad: BlockShapeQ
   if (isSpecialBlockQuad(quad) && quad.uv !== undefined) {
     for (const [index, [u, v]] of quad.uv.entries()) {
       uvs[offset + index * UV_COMPONENTS] = u
-      uvs[offset + index * UV_COMPONENTS + 1] = v
+      uvs[offset + index * UV_COMPONENTS + PAIR_SECOND_OFFSET] = v
     }
     return
   }
