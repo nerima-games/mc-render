@@ -1,5 +1,11 @@
 # @nerima-games/mc-render
 
+## 0.23.1
+
+### Patch Changes
+
+- Fix outward winding on entity cubes and provide face normals for rendered entities and held items.
+
 ## 0.23.0
 
 ### Minor Changes
