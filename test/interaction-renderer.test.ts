@@ -396,7 +396,7 @@ describe('interaction renderer', () => {
         arm.geometry.attributes.get('normal')?.array,
         { kind: 'outward', center: new Vector3() },
       )).toBe(true)
-      expect(camera.children.slice(1).every((child) => {
+      expect(cameraChildren(renderer).slice(1).every((child) => {
         const mesh = fakeMesh(child)
         return triangleSoupHasNormalsFacing(
           mesh.geometry.attributes.get('position')?.array,
