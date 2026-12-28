@@ -1506,8 +1506,8 @@ const CUBE_FACE_TRIANGLE_CORNER_INDICES = [
   CUBE_FACE_CORNER_1,
   CUBE_FACE_CORNER_2,
   CUBE_FACE_CORNER_0,
+  CUBE_FACE_CORNER_2,
   CUBE_FACE_CORNER_3,
-  CUBE_FACE_CORNER_1,
 ] as const
 
 /** Each face needs its own four vertices so all six faces can use the complete atlas tile. */
@@ -1585,7 +1585,7 @@ const ENTITY_CUBE_FACE_CORNER_INDICES = [
 ] as const
 
 const CUBE_FACES: ReadonlyArray<CubeFace> = [
-  [CUBE_VERTEX_0, CUBE_VERTEX_2, CUBE_VERTEX_1, CUBE_VERTEX_3],
+  [CUBE_VERTEX_0, CUBE_VERTEX_3, CUBE_VERTEX_2, CUBE_VERTEX_1],
   [CUBE_VERTEX_4, CUBE_VERTEX_5, CUBE_VERTEX_6, CUBE_VERTEX_7],
   [CUBE_VERTEX_0, CUBE_VERTEX_4, CUBE_VERTEX_7, CUBE_VERTEX_3],
   [CUBE_VERTEX_1, CUBE_VERTEX_2, CUBE_VERTEX_6, CUBE_VERTEX_5],
@@ -1605,8 +1605,18 @@ const writeCubeFace = (
   color: readonly [number, number, number],
   brightnessFactor: number,
   faceUvs: EntityFaceUvSet,
-  buffers: { positions: Float32Array; colors: Uint8Array; uvs: Float32Array },
+  buffers: { colors: Uint8Array; normals: Float32Array; positions: Float32Array; uvs: Float32Array },
 ): void => {
+  const first = CUBE_CORNERS[face[CUBE_FACE_CORNER_0]]
+  const second = CUBE_CORNERS[face[CUBE_FACE_CORNER_1]]
+  const third = CUBE_CORNERS[face[CUBE_FACE_CORNER_2]]
+  const abx = second[0] - first[0]; const aby = second[1] - first[1]; const abz = second[2] - first[2]
+  const acx = third[0] - first[0]; const acy = third[1] - first[1]; const acz = third[2] - first[2]
+  const normalX = aby * acz - abz * acy
+  const normalY = abz * acx - abx * acz
+  const normalZ = abx * acy - aby * acx
+  const normalLength = Math.hypot(normalX, normalY, normalZ)
+  const normal = [normalX / normalLength, normalY / normalLength, normalZ / normalLength]
   for (const cornerIndex of ENTITY_CUBE_FACE_CORNER_INDICES) {
     const cubeCornerIndex = face[cornerIndex]
     const vertexIndex = faceIndex * UNIT_CUBE_FACE_VERTEX_COUNT + cornerIndex
@@ -1614,6 +1624,7 @@ const writeCubeFace = (
     const colorOffset = vertexIndex * COLOR_COMPONENTS
     const uvOffset = vertexIndex * ENTITY_UV_COMPONENTS
     buffers.positions.set(CUBE_CORNERS[cubeCornerIndex], positionOffset)
+    buffers.normals.set(normal, positionOffset)
     buffers.colors.set([
       Math.round(color[RED_COLOR_COMPONENT_INDEX] * brightnessFactor),
       Math.round(color[GREEN_COLOR_COMPONENT_INDEX] * brightnessFactor),
@@ -1638,19 +1649,21 @@ const unitCubeBuffers = (
 ) => {
   const positions = new Float32Array(UNIT_CUBE_VERTEX_COUNT * POSITION_COMPONENTS)
   const colors = new Uint8Array(UNIT_CUBE_VERTEX_COUNT * COLOR_COMPONENTS)
+  const normals = new Float32Array(UNIT_CUBE_VERTEX_COUNT * POSITION_COMPONENTS)
   const uvs = new Float32Array(UNIT_CUBE_VERTEX_COUNT * ENTITY_UV_COMPONENTS)
   const indices = new Uint32Array(UNIT_CUBE_FACE_COUNT * UNIT_CUBE_FACE_TRIANGLE_INDEX_COUNT)
   const faceUvs = entityFaceUvs(textureCoordinates)
-  const buffers = { colors, positions, uvs }
+  const buffers = { colors, normals, positions, uvs }
   for (const [faceIndex, face] of CUBE_FACES.entries()) {
     writeCubeFace(faceIndex, face, color, brightnessFactor, faceUvs, buffers)
     writeCubeFaceIndices(faceIndex, indices)
   }
-  return { colors, indices, positions, uvs }
+  return { colors, indices, normals, positions, uvs }
 }
 
 const itemIconBuffers = (bounds: TileUvBounds) => ({
   indices: new Uint32Array(ITEM_ICON_QUAD_INDICES),
+  normals: new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1]),
   positions: new Float32Array([
     CUBE_MIN, CUBE_MIN, ITEM_CENTER_Z,
     CUBE_MAX, CUBE_MIN, ITEM_CENTER_Z,
@@ -2140,6 +2153,7 @@ export const makeWorldRenderer = <
           'color',
           new three.BufferAttribute(buffers.colors, COLOR_COMPONENTS, true),
         )
+        geometry.setAttribute('normal', new three.BufferAttribute(buffers.normals, POSITION_COMPONENTS, false))
         geometry.setAttribute('uv', new three.BufferAttribute(buffers.uvs, ENTITY_UV_COMPONENTS, false))
         geometry.setIndex(new three.BufferAttribute(buffers.indices, INDEX_ITEM_SIZE, false))
         geometry.computeBoundingSphere()
@@ -2239,6 +2253,7 @@ export const makeWorldRenderer = <
           'position',
           new three.BufferAttribute(buffers.positions, POSITION_COMPONENTS, false),
         )
+        geometry.setAttribute('normal', new three.BufferAttribute(buffers.normals, POSITION_COMPONENTS, false))
         geometry.setAttribute(
           'uv',
           new three.BufferAttribute(buffers.uvs, ITEM_ICON_UV_COMPONENTS, false),

@@ -363,6 +363,43 @@ const makeGeometry = <
   return geometry
 }
 
+const triangleNormals = (positions: Float32Array): Float32Array => {
+  const normals = new Float32Array(positions.length)
+  for (let offset = 0; offset + 8 < positions.length; offset += 9) {
+    const abx = (positions[offset + 3] ?? 0) - (positions[offset] ?? 0)
+    const aby = (positions[offset + 4] ?? 0) - (positions[offset + 1] ?? 0)
+    const abz = (positions[offset + 5] ?? 0) - (positions[offset + 2] ?? 0)
+    const acx = (positions[offset + 6] ?? 0) - (positions[offset] ?? 0)
+    const acy = (positions[offset + 7] ?? 0) - (positions[offset + 1] ?? 0)
+    const acz = (positions[offset + 8] ?? 0) - (positions[offset + 2] ?? 0)
+    const normalX = aby * acz - abz * acy
+    const normalY = abz * acx - abx * acz
+    const normalZ = abx * acy - aby * acx
+    const magnitude = Math.hypot(normalX, normalY, normalZ)
+    if (magnitude === 0) { continue }
+    const normal = [normalX / magnitude, normalY / magnitude, normalZ / magnitude]
+    normals.set(normal, offset)
+    normals.set(normal, offset + 3)
+    normals.set(normal, offset + 6)
+  }
+  return normals
+}
+
+const makeTriangleMeshGeometry = <
+  TTexture extends RenderPresentationTexture,
+  TGeometry extends Geometry,
+  TBasicMaterial extends BasicMaterial<TTexture>,
+  TLineMaterial extends LineMaterial,
+  TPointsMaterial extends PresentationMaterial,
+>(
+  surface: Surface<TTexture, TGeometry, TBasicMaterial, TLineMaterial, TPointsMaterial>,
+  positions: Float32Array,
+): TGeometry => {
+  const geometry = makeGeometry(surface, positions)
+  geometry.setAttribute('normal', new surface.BufferAttribute(triangleNormals(positions), makePresentationItemSize(THREE)))
+  return geometry
+}
+
 const makeLineMesh = <
   TTexture extends RenderPresentationTexture,
   TGeometry extends Geometry,
@@ -394,7 +431,7 @@ const makeBasicMesh = <
   surface: Surface<TTexture, TGeometry, TBasicMaterial, TLineMaterial, TPointsMaterial>,
   { positions, material, uv }: BasicMeshInput<TBasicMaterial>,
 ): DrawnObject<TGeometry, TBasicMaterial> => {
-  const geometry = makeGeometry(surface, positions)
+  const geometry = makeTriangleMeshGeometry(surface, positions)
   if (uv !== undefined) {
     geometry.setAttribute('uv', new surface.BufferAttribute(uv, makePresentationItemSize(TWO)))
   }
@@ -564,7 +601,7 @@ const makeQuadMesh = <
   surface: Surface<TTexture, TGeometry, TBasicMaterial, TLineMaterial, TPointsMaterial>,
   { positions, texture, opacity }: Readonly<{ positions: Float32Array; texture: TTexture; opacity: number }>,
 ): DrawnObject<TGeometry, TBasicMaterial> => {
-  const geometry = makeGeometry(surface, positions)
+  const geometry = makeTriangleMeshGeometry(surface, positions)
   geometry.setAttribute('uv', new surface.BufferAttribute(faceUvs(), makePresentationItemSize(TWO)))
   const material = new surface.MeshBasicMaterial({
     color: makePresentationColor(CRACK_COLOR),
@@ -857,8 +894,13 @@ const updateHeldItemFaceGeometry = <
     top: tileUvBounds(faceTileIndices.top),
   })
   return Result.map(faceBounds, (bounds) => {
+    const positions = cubePositions(ITEM_WIDTH, ITEM_HEIGHT, ITEM_DEPTH)
     input.heldItem.geometry.setAttribute('position', new input.surface.BufferAttribute(
-      cubePositions(ITEM_WIDTH, ITEM_HEIGHT, ITEM_DEPTH),
+      positions,
+      makePresentationItemSize(THREE),
+    ))
+    input.heldItem.geometry.setAttribute('normal', new input.surface.BufferAttribute(
+      triangleNormals(positions),
       makePresentationItemSize(THREE),
     ))
     input.heldItem.geometry.setAttribute('uv', new input.surface.BufferAttribute(
@@ -891,8 +933,13 @@ const updateTemporaryHeldItem = <
   TPointsMaterial extends PresentationMaterial,
 >(input: HeldItemUpdateContext<TTexture, TGeometry, TBasicMaterial, TLineMaterial, TPointsMaterial> & Readonly<{ category: TemporaryNonBlockCategory }>): void => {
   const profile = TEMPORARY_ITEM_PROFILES[input.category]
+  const positions = cubePositions(profile.width, profile.height, profile.depth)
   input.heldItem.geometry.setAttribute('position', new input.surface.BufferAttribute(
-    cubePositions(profile.width, profile.height, profile.depth),
+    positions,
+    makePresentationItemSize(THREE),
+  ))
+  input.heldItem.geometry.setAttribute('normal', new input.surface.BufferAttribute(
+    triangleNormals(positions),
     makePresentationItemSize(THREE),
   ))
   input.heldItem.material.map = null

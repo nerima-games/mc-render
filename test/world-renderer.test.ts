@@ -1080,6 +1080,9 @@ describe('entity meshes in the scene', () => {
       const [unverifiedFirstMesh] = three.meshes()
       const firstMesh = requiredTestValue(unverifiedFirstMesh)
       const uvAttribute = firstMesh?.geometry.attributes.get('uv')
+      const positionAttribute = firstMesh?.geometry.attributes.get('position')
+      const indexAttribute = firstMesh?.geometry.index()
+      const normalAttribute = firstMesh?.geometry.attributes.get('normal')
       const zombieTexture = ENTITY_MODEL_TEXTURE_ATLAS.entries.find(({ kind }) => kind === 'zombie')
       expect(firstMesh?.material).toBe(entityMaterial)
       expect(uvAttribute?.itemSize).toBe(2)
@@ -1090,6 +1093,37 @@ describe('entity meshes in the scene', () => {
       expect(Array.from(uvAttribute?.array ?? [])).toStrictEqual(
         Array.from({ length: ENTITY_CUBE_FACE_COUNT }, () => faceUvs).flat(),
       )
+      expect(indexAttribute?.array).toHaveLength(ENTITY_CUBE_FACE_COUNT * 6)
+      let outwardTriangles = 0
+      let alignedTriangleVertices = 0
+      if (positionAttribute !== undefined && indexAttribute !== undefined) {
+        for (let offset = 0; offset < indexAttribute.array.length; offset += 3) {
+          const [aIndex, bIndex, cIndex] = indexAttribute.array.slice(offset, offset + 3)
+          if (aIndex === undefined || bIndex === undefined || cIndex === undefined) { continue }
+          const component = (vertex: number, axis: number): number => positionAttribute.array[vertex * 3 + axis] ?? 0
+          const ax = component(aIndex, 0); const ay = component(aIndex, 1); const az = component(aIndex, 2)
+          const abx = component(bIndex, 0) - ax; const aby = component(bIndex, 1) - ay; const abz = component(bIndex, 2) - az
+          const acx = component(cIndex, 0) - ax; const acy = component(cIndex, 1) - ay; const acz = component(cIndex, 2) - az
+          const nx = aby * acz - abz * acy; const ny = abz * acx - abx * acz; const nz = abx * acy - aby * acx
+          const centerX = (ax + component(bIndex, 0) + component(cIndex, 0)) / 3
+          const centerY = (ay + component(bIndex, 1) + component(cIndex, 1)) / 3
+          const centerZ = (az + component(bIndex, 2) + component(cIndex, 2)) / 3
+          if (nx * centerX + ny * centerY + nz * centerZ > 0) { outwardTriangles += 1 }
+          const normalMagnitude = Math.hypot(nx, ny, nz)
+          if (normalAttribute !== undefined && normalMagnitude > 0) {
+            for (const vertexIndex of [aIndex, bIndex, cIndex]) {
+              const normalOffset = vertexIndex * 3
+              const dot = nx * (normalAttribute.array[normalOffset] ?? 0) +
+                ny * (normalAttribute.array[normalOffset + 1] ?? 0) + nz * (normalAttribute.array[normalOffset + 2] ?? 0)
+              if (Math.abs(dot / normalMagnitude - 1) < 1e-6) { alignedTriangleVertices += 1 }
+            }
+          }
+        }
+      }
+      expect(outwardTriangles).toBe(ENTITY_CUBE_FACE_COUNT * 2)
+      expect(normalAttribute?.itemSize).toBe(3)
+      expect(normalAttribute?.array).toHaveLength(ENTITY_CUBE_FACE_COUNT * 4 * 3)
+      expect(alignedTriangleVertices).toBe(ENTITY_CUBE_FACE_COUNT * 2 * 3)
       yield* renderer.dispose
     }),
   )
@@ -1919,12 +1953,15 @@ describe('entity meshes in the scene', () => {
       }
       const [mesh] = three.meshes()
       const uvAttribute = mesh?.geometry.attributes.get('uv')
+      const normalAttribute = mesh?.geometry.attributes.get('normal')
       expect(uvAttribute?.array).toStrictEqual(new Float32Array([
         bounds.success.u0, bounds.success.v0,
         bounds.success.u1, bounds.success.v0,
         bounds.success.u1, bounds.success.v1,
         bounds.success.u0, bounds.success.v1,
       ]))
+      expect(normalAttribute?.itemSize).toBe(3)
+      expect(normalAttribute?.array).toStrictEqual(new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1]))
       expect(mesh?.material).toMatchObject({ map: itemIconAtlasTexture })
       expect(mesh?.material.transparent).toBe(true)
       expect(mesh?.material.forceSinglePass).toBe(true)

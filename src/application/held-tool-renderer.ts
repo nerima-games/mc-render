@@ -23,6 +23,8 @@ type ItemResource = Readonly<{
   object: PresentationObject3D
   geometry: ThreeBufferGeometry
   material: PresentationMaterial
+  normal: ThreeDynamicBufferAttribute
+  normals: Float32Array
   position: ThreeDynamicBufferAttribute
   positions: Float32Array
 }>
@@ -94,11 +96,19 @@ export type HeldToolRenderer = Readonly<{
 
 const makePositions = <TTexture extends RenderPresentationTexture, TGeometry extends ThreeBufferGeometry, TBasic extends PresentationBasicMaterial<TTexture>, TLine extends PresentationMaterial, TPoints extends PresentationMaterial>(
   surface: HeldToolSurface<TTexture, TGeometry, TBasic, TLine, TPoints>, length: number, geometry: ThreeBufferGeometry,
-): Readonly<{ position: ThreeDynamicBufferAttribute; positions: Float32Array }> => {
+): Readonly<{
+  normal: ThreeDynamicBufferAttribute
+  normals: Float32Array
+  position: ThreeDynamicBufferAttribute
+  positions: Float32Array
+}> => {
   const positions = new Float32Array(length)
+  const normals = new Float32Array(length)
   const position = new surface.BufferAttribute(positions, makePresentationItemSize(THREE))
+  const normal = new surface.BufferAttribute(normals, makePresentationItemSize(THREE))
   geometry.setAttribute('position', position)
-  return { position, positions }
+  geometry.setAttribute('normal', normal)
+  return { normal, normals, position, positions }
 }
 
 const makeItem = <TTexture extends RenderPresentationTexture, TGeometry extends ThreeBufferGeometry, TBasic extends PresentationBasicMaterial<TTexture>, TLine extends PresentationMaterial, TPoints extends PresentationMaterial>(
@@ -106,22 +116,22 @@ const makeItem = <TTexture extends RenderPresentationTexture, TGeometry extends 
 ): ItemResource => {
   const geometry = new surface.BufferGeometry()
   geometry.setAttribute('uv', new surface.BufferAttribute(UV, makePresentationItemSize(TWO)))
-  const { position, positions } = makePositions(surface, QUAD_LENGTH, geometry)
+  const { normal, normals, position, positions } = makePositions(surface, QUAD_LENGTH, geometry)
   const material = new surface.MeshBasicMaterial({ color: makePresentationColor(WHITE), depthTest: false, depthWrite: false, map: texture, side: RENDER_PRESENTATION_SIDE.double, transparent: true })
   const object = new surface.Mesh(geometry, material)
   Object.assign(object, { renderOrder: ITEM_ORDER })
-  return { geometry, material, object, position, positions }
+  return { geometry, material, normal, normals, object, position, positions }
 }
 
 const makeMask = <TTexture extends RenderPresentationTexture, TGeometry extends ThreeBufferGeometry, TBasic extends PresentationBasicMaterial<TTexture>, TLine extends PresentationMaterial, TPoints extends PresentationMaterial>(
   surface: HeldToolSurface<TTexture, TGeometry, TBasic, TLine, TPoints>,
 ): ItemResource => {
   const geometry = new surface.BufferGeometry()
-  const { position, positions } = makePositions(surface, CURTAIN_LENGTH, geometry)
+  const { normal, normals, position, positions } = makePositions(surface, CURTAIN_LENGTH, geometry)
   const material = new surface.MeshBasicMaterial({ color: makePresentationColor(BLACK), depthTest: false, depthWrite: false, side: RENDER_PRESENTATION_SIDE.double })
   const object = new surface.Mesh(geometry, material)
   Object.assign(object, { renderOrder: MASK_ORDER })
-  return { geometry, material, object, position, positions }
+  return { geometry, material, normal, normals, object, position, positions }
 }
 
 const makeResources = <TTexture extends RenderPresentationTexture, TGeometry extends ThreeBufferGeometry, TBasic extends PresentationBasicMaterial<TTexture>, TLine extends PresentationMaterial, TPoints extends PresentationMaterial>(
@@ -146,7 +156,24 @@ const dimensionsFor = (frame: ToolFrame): Dimensions => {
 
 const writePositions = (resource: ItemResource, positions: Float32Array): void => {
   resource.positions.set(positions)
+  for (let offset = 0; offset + 8 < positions.length; offset += 9) {
+    const abx = (positions[offset + 3] ?? 0) - (positions[offset] ?? 0)
+    const aby = (positions[offset + 4] ?? 0) - (positions[offset + 1] ?? 0)
+    const abz = (positions[offset + 5] ?? 0) - (positions[offset + 2] ?? 0)
+    const acx = (positions[offset + 6] ?? 0) - (positions[offset] ?? 0)
+    const acy = (positions[offset + 7] ?? 0) - (positions[offset + 1] ?? 0)
+    const acz = (positions[offset + 8] ?? 0) - (positions[offset + 2] ?? 0)
+    const normalX = aby * acz - abz * acy
+    const normalY = abz * acx - abx * acz
+    const normalZ = abx * acy - aby * acx
+    const magnitude = Math.hypot(normalX, normalY, normalZ)
+    const normal = [normalX / magnitude, normalY / magnitude, normalZ / magnitude]
+    resource.normals.set(normal, offset)
+    resource.normals.set(normal, offset + 3)
+    resource.normals.set(normal, offset + 6)
+  }
   resource.position.needsUpdate = true
+  resource.normal.needsUpdate = true
 }
 
 const updateGeometry = (resources: Resources, frame: ToolFrame): void => {

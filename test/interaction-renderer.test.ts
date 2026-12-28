@@ -258,6 +258,29 @@ const GRASS_BLOCK_TOP_FACE_UVS = [
   0.3232421875, 0.9892578125,
 ] as const
 
+const normalsMatchTriangles = (positions: ArrayLike<number> | undefined, normals: ArrayLike<number> | undefined): boolean => {
+  if (positions === undefined || normals === undefined || positions.length !== normals.length || positions.length % 9 !== 0) { return false }
+  for (let offset = 0; offset < positions.length; offset += 9) {
+    const abx = (positions[offset + 3] ?? 0) - (positions[offset] ?? 0)
+    const aby = (positions[offset + 4] ?? 0) - (positions[offset + 1] ?? 0)
+    const abz = (positions[offset + 5] ?? 0) - (positions[offset + 2] ?? 0)
+    const acx = (positions[offset + 6] ?? 0) - (positions[offset] ?? 0)
+    const acy = (positions[offset + 7] ?? 0) - (positions[offset + 1] ?? 0)
+    const acz = (positions[offset + 8] ?? 0) - (positions[offset + 2] ?? 0)
+    const nx = aby * acz - abz * acy
+    const ny = abz * acx - abx * acz
+    const nz = abx * acy - aby * acx
+    const magnitude = Math.hypot(nx, ny, nz)
+    if (magnitude === 0) { return false }
+    for (let vertex = 0; vertex < 3; vertex += 1) {
+      const normalOffset = offset + vertex * 3
+      const dot = nx * (normals[normalOffset] ?? 0) + ny * (normals[normalOffset + 1] ?? 0) + nz * (normals[normalOffset + 2] ?? 0)
+      if (Math.abs(dot / magnitude - 1) > 1e-6) { return false }
+    }
+  }
+  return true
+}
+
 const fakeObject = (object: PresentationObject3D | undefined): FakeObject => {
   if (object instanceof FakeObject) {
     return object
@@ -387,7 +410,11 @@ describe('interaction renderer', () => {
       expect(arm.geometry.attributes.get('uv')?.count).toBe(36)
       expect(heldItem.material.map).toBe(atlasTexture)
       const itemUvs = heldItem.geometry.attributes.get('uv')
+      const itemPositions = heldItem.geometry.attributes.get('position')
+      const itemNormals = heldItem.geometry.attributes.get('normal')
       expect(itemUvs?.count).toBe(36)
+      expect(itemNormals?.itemSize).toBe(3)
+      expect(normalsMatchTriangles(itemPositions?.array, itemNormals?.array)).toBe(true)
       const faceUvs = Array.from({ length: 6 }, (_unused, faceIndex) =>
         Array.from(itemUvs?.array.slice(faceIndex * 12, (faceIndex + 1) * 12) ?? []),
       )
