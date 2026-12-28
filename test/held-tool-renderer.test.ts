@@ -26,7 +26,7 @@ describe('held tool renderer', () => {
     expect(Result.isSuccess(renderer.update({ ...frame, aspect: 1, view: { kind: 'spyglass', active: true } }))).toBe(true)
     const group = renderer.object as THREE.Group
     for (const child of group.children) {
-      const geometry = (child as THREE.Mesh<THREE.BufferGeometry>).geometry
+      const { geometry } = child as THREE.Mesh<THREE.BufferGeometry>
       const position = geometry.getAttribute('position')
       const normal = geometry.getAttribute('normal')
       expect(normal?.itemSize).toBe(3)

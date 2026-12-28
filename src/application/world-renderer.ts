@@ -145,7 +145,6 @@ import {
   type ThreeVector3,
   type ThreeWebGLRenderer,
 } from './three-surface.js'
-import { triangleNormals } from './triangle-normal.js'
 import { WATER_MATERIAL_SPEC, WATER_WRITES_DEPTH } from '../domain/water-surface.js'
 import { type WeatherFrameOptions, decodeWeatherFrameOptions } from '../domain/weather-rendering.js'
 import { type WeatherRenderer, makeWeatherRenderer } from './weather-renderer.js'
@@ -160,6 +159,7 @@ import {
   makeTranslucentChunkMaterial,
 } from './world-renderer-materials.js'
 import { CHUNK_HEIGHT } from '@nerima-games/mc-worldgen'
+import { triangleNormals } from './triangle-normal.js'
 import { CHUNK_SIZE } from '@nerima-games/mc-meshing'
 import { type EntityModelResolutionIssue } from '../domain/entity-model-catalog.js'
 import type { EntityTextureResolutionIssue } from '../domain/entity-model-textures.js'
@@ -1390,6 +1390,15 @@ type ReconcileContext = {
 
 const NO_ENTITY_ROTATION = 0
 const ITEM_CENTER_Z = 0
+const ITEM_ICON_NORMAL_X = 0
+const ITEM_ICON_NORMAL_Y = 0
+const ITEM_ICON_NORMAL_Z = 1
+const ITEM_ICON_NORMALS = [
+  ITEM_ICON_NORMAL_X, ITEM_ICON_NORMAL_Y, ITEM_ICON_NORMAL_Z,
+  ITEM_ICON_NORMAL_X, ITEM_ICON_NORMAL_Y, ITEM_ICON_NORMAL_Z,
+  ITEM_ICON_NORMAL_X, ITEM_ICON_NORMAL_Y, ITEM_ICON_NORMAL_Z,
+  ITEM_ICON_NORMAL_X, ITEM_ICON_NORMAL_Y, ITEM_ICON_NORMAL_Z,
+] as const
 const ITEM_ROTATION_X = 0
 const ITEM_ICON_CENTER_Y = 0.2
 const ITEM_ICON_UV_COMPONENTS = 2
@@ -1586,6 +1595,42 @@ const ENTITY_CUBE_FACE_CORNER_INDICES = [
   CUBE_VERTEX_3,
 ] as const
 
+type EntityCubeBuffers = { colors: Uint8Array; normals: Float32Array; positions: Float32Array; uvs: Float32Array }
+type CubeFaceVertexInput = Readonly<{
+  buffers: EntityCubeBuffers
+  color: readonly [number, number, number]
+  cornerIndex: typeof ENTITY_CUBE_FACE_CORNER_INDICES[number]
+  face: CubeFace
+  faceIndex: number
+  faceUvs: EntityFaceUvSet
+  normal: Float32Array
+  brightnessFactor: number
+}>
+
+const cubeFaceNormal = (face: CubeFace): Float32Array => {
+  const first = CUBE_CORNERS[face[CUBE_FACE_CORNER_0]]
+  const second = CUBE_CORNERS[face[CUBE_FACE_CORNER_1]]
+  const third = CUBE_CORNERS[face[CUBE_FACE_CORNER_2]]
+  return triangleNormals(new Float32Array([...first, ...second, ...third])).subarray(FIRST_COMPONENT_INDEX, POSITION_COMPONENTS)
+}
+
+const writeCubeFaceVertex = (input: CubeFaceVertexInput): void => {
+  const { buffers, color, cornerIndex, face, faceIndex, faceUvs, normal, brightnessFactor } = input
+  const cubeCornerIndex = face[cornerIndex]
+  const vertexIndex = faceIndex * UNIT_CUBE_FACE_VERTEX_COUNT + cornerIndex
+  const positionOffset = vertexIndex * POSITION_COMPONENTS
+  buffers.positions.set(CUBE_CORNERS[cubeCornerIndex], positionOffset)
+  buffers.normals.set(normal, positionOffset)
+  const colorOffset = vertexIndex * COLOR_COMPONENTS
+  buffers.colors.set([
+    Math.round(color[RED_COLOR_COMPONENT_INDEX] * brightnessFactor),
+    Math.round(color[GREEN_COLOR_COMPONENT_INDEX] * brightnessFactor),
+    Math.round(color[BLUE_COLOR_COMPONENT_INDEX] * brightnessFactor),
+  ], colorOffset)
+  const uvOffset = vertexIndex * ENTITY_UV_COMPONENTS
+  buffers.uvs.set(faceUvs[cornerIndex], uvOffset)
+}
+
 const CUBE_FACES: ReadonlyArray<CubeFace> = [
   [CUBE_VERTEX_0, CUBE_VERTEX_3, CUBE_VERTEX_2, CUBE_VERTEX_1],
   [CUBE_VERTEX_4, CUBE_VERTEX_5, CUBE_VERTEX_6, CUBE_VERTEX_7],
@@ -1607,37 +1652,19 @@ const writeCubeFace = (
   color: readonly [number, number, number],
   brightnessFactor: number,
   faceUvs: EntityFaceUvSet,
-  buffers: { colors: Uint8Array; normals: Float32Array; positions: Float32Array; uvs: Float32Array },
+  buffers: EntityCubeBuffers,
 ): void => {
-  const first = CUBE_CORNERS[face[CUBE_FACE_CORNER_0]]
-  const second = CUBE_CORNERS[face[CUBE_FACE_CORNER_1]]
-  const third = CUBE_CORNERS[face[CUBE_FACE_CORNER_2]]
-  const faceNormals = triangleNormals(new Float32Array([...first, ...second, ...third]))
-  const normal = faceNormals.subarray(FIRST_COMPONENT_INDEX, POSITION_COMPONENTS)
+  const normal = cubeFaceNormal(face)
   for (const cornerIndex of ENTITY_CUBE_FACE_CORNER_INDICES) {
-    const cubeCornerIndex = face[cornerIndex]
-    const vertexIndex = faceIndex * UNIT_CUBE_FACE_VERTEX_COUNT + cornerIndex
-    const positionOffset = vertexIndex * POSITION_COMPONENTS
-    const colorOffset = vertexIndex * COLOR_COMPONENTS
-    const uvOffset = vertexIndex * ENTITY_UV_COMPONENTS
-    buffers.positions.set(CUBE_CORNERS[cubeCornerIndex], positionOffset)
-    buffers.normals.set(normal, positionOffset)
-    buffers.colors.set([
-      Math.round(color[RED_COLOR_COMPONENT_INDEX] * brightnessFactor),
-      Math.round(color[GREEN_COLOR_COMPONENT_INDEX] * brightnessFactor),
-      Math.round(color[BLUE_COLOR_COMPONENT_INDEX] * brightnessFactor),
-    ], colorOffset)
-    const faceUv = faceUvs[cornerIndex]
-    buffers.uvs.set(faceUv, uvOffset)
+    writeCubeFaceVertex({ buffers, color, cornerIndex, face, faceIndex, faceUvs, normal, brightnessFactor })
   }
 }
 
-const writeCubeFaceIndices = (faceIndex: number, indices: Uint32Array): void => {
-  for (const [index, cornerIndex] of CUBE_FACE_TRIANGLE_CORNER_INDICES.entries()) {
+const writeCubeFaceIndices = (faceIndex: number, indices: Uint32Array): void =>
+  CUBE_FACE_TRIANGLE_CORNER_INDICES.forEach((cornerIndex, index) => {
     indices[faceIndex * UNIT_CUBE_FACE_TRIANGLE_INDEX_COUNT + index] =
       faceIndex * UNIT_CUBE_FACE_VERTEX_COUNT + cornerIndex
-  }
-}
+  })
 
 const unitCubeBuffers = (
   color: readonly [number, number, number],
@@ -1660,7 +1687,7 @@ const unitCubeBuffers = (
 
 const itemIconBuffers = (bounds: TileUvBounds) => ({
   indices: new Uint32Array(ITEM_ICON_QUAD_INDICES),
-  normals: new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1]),
+  normals: new Float32Array(ITEM_ICON_NORMALS),
   positions: new Float32Array([
     CUBE_MIN, CUBE_MIN, ITEM_CENTER_Z,
     CUBE_MAX, CUBE_MIN, ITEM_CENTER_Z,

@@ -27,7 +27,8 @@ const normalForTriangle = (positions: Float32Array, offset: number): Vector => {
     edgeFrom(positions, offset, THIRD_VERTEX_OFFSET),
   )
   const magnitude = Math.hypot(nx, ny, nz)
-  return magnitude === ZERO ? ZERO_NORMAL : [nx / magnitude, ny / magnitude, nz / magnitude]
+  if (magnitude === ZERO) { return ZERO_NORMAL }
+  return [nx / magnitude, ny / magnitude, nz / magnitude]
 }
 
 export const writeTriangleNormals = (positions: Float32Array, normals: Float32Array): void => {

@@ -34,7 +34,8 @@ const normalAttributeMatchesTriangle = (
   triangleOffset: number,
   expected: Vector3,
 ): boolean => {
-  const expectedNormal = expected.lengthSq() === ZERO ? new Vector3() : expected.normalize()
+  const expectedNormal = expected.clone()
+  if (expectedNormal.lengthSq() !== ZERO) { expectedNormal.normalize() }
   for (let vertex = ZERO; vertex < TRIANGLE_VERTEX_COUNT; vertex += ONE) {
     const actual = pointAt(normals, triangleOffset + vertex * POSITION_COMPONENT_COUNT)
     if (!Number.isFinite(actual.lengthSq()) || actual.distanceTo(expectedNormal) > NORMAL_TOLERANCE) { return false }

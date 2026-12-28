@@ -43,8 +43,8 @@ import {
   setPresentationOpacity,
 } from './render-presentation-surface.js'
 import type { RenderPresentationTexture, RenderPresentationTextures } from './render-presentation-assets.js'
-import { triangleNormals } from './triangle-normal.js'
 import { Result, Schema } from 'effect'
+import { triangleNormals } from './triangle-normal.js'
 
 type Axis = 'x' | 'y' | 'z'
 type Geometry = PresentationBufferGeometry
@@ -467,14 +467,16 @@ const faceCorners = (box: InteractionBox, position: InteractionVector3, face: Fa
   const lowerRight = pointOnFace({ box, face, position, u: UNIT_MAX, v: UNIT_MIN })
   const upperRight = pointOnFace({ box, face, position, u: UNIT_MAX, v: UNIT_MAX })
   const upperLeft = pointOnFace({ box, face, position, u: UNIT_MIN, v: UNIT_MAX })
-  return face.reverseWinding
-    ? [lowerLeft, upperLeft, upperRight, lowerRight]
-    : [lowerLeft, lowerRight, upperRight, upperLeft]
+  if (face.reverseWinding) { return [lowerLeft, upperLeft, upperRight, lowerRight] }
+  return [lowerLeft, lowerRight, upperRight, upperLeft]
 }
 
-const faceUvs = (reverseWinding = false): Float32Array => reverseWinding
-  ? new Float32Array([UNIT_MIN, UNIT_MIN, UNIT_MIN, UNIT_MAX, UNIT_MAX, UNIT_MAX, UNIT_MIN, UNIT_MIN, UNIT_MAX, UNIT_MAX, UNIT_MAX, UNIT_MIN])
-  : new Float32Array([UNIT_MIN, UNIT_MIN, UNIT_MAX, UNIT_MIN, UNIT_MAX, UNIT_MAX, UNIT_MIN, UNIT_MIN, UNIT_MAX, UNIT_MAX, UNIT_MIN, UNIT_MAX])
+const faceUvs = (reverseWinding = false): Float32Array => {
+  if (reverseWinding) {
+    return new Float32Array([UNIT_MIN, UNIT_MIN, UNIT_MIN, UNIT_MAX, UNIT_MAX, UNIT_MAX, UNIT_MIN, UNIT_MIN, UNIT_MAX, UNIT_MAX, UNIT_MAX, UNIT_MIN])
+  }
+  return new Float32Array([UNIT_MIN, UNIT_MIN, UNIT_MAX, UNIT_MIN, UNIT_MAX, UNIT_MAX, UNIT_MIN, UNIT_MIN, UNIT_MAX, UNIT_MAX, UNIT_MIN, UNIT_MAX])
+}
 
 type UvBounds = Readonly<{ u0: number; v0: number; u1: number; v1: number }>
 type CubeFaceUvBounds = readonly [UvBounds, UvBounds, UvBounds, UvBounds, UvBounds, UvBounds]
