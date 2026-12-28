@@ -22,8 +22,8 @@ const pointAt = (positions: ArrayLike<number>, vertexOffset: number): Vector3 =>
 const normalForPoints = (first: Vector3, second: Vector3, third: Vector3): Vector3 =>
   new Vector3().crossVectors(new Vector3().subVectors(second, first), new Vector3().subVectors(third, first))
 
-const facesRequestedDirection = (normal: Vector3, first: Vector3, second: Vector3, third: Vector3, facing: Facing): boolean => {
-  if (normal.lengthSq() === ZERO) { return true }
+const facesRequestedDirection = (normal: Vector3, first: Vector3, second: Vector3, third: Vector3, facing: Facing, allowDegenerate: boolean): boolean => {
+  if (normal.lengthSq() === ZERO) { return allowDegenerate }
   if (facing.kind === 'camera') { return normal.z > ZERO }
   const center = new Vector3().add(first).add(second).add(third).multiplyScalar(ONE / TRIANGLE_VERTEX_COUNT)
   return normal.dot(center.sub(facing.center)) > ZERO
@@ -46,6 +46,7 @@ export const triangleSoupHasNormalsFacing = (
   positions: ArrayLike<number> | undefined,
   normals: ArrayLike<number> | undefined,
   facing: Facing,
+  allowDegenerate = false,
 ): boolean => {
   if (positions === undefined || normals === undefined || positions.length !== normals.length ||
     positions.length % TRIANGLE_COMPONENT_COUNT !== ZERO) { return false }
@@ -54,7 +55,7 @@ export const triangleSoupHasNormalsFacing = (
     const second = pointAt(positions, offset + POSITION_COMPONENT_COUNT)
     const third = pointAt(positions, offset + POSITION_COMPONENT_COUNT * TWO)
     const normal = normalForPoints(first, second, third)
-    if (!facesRequestedDirection(normal, first, second, third, facing) ||
+    if (!facesRequestedDirection(normal, first, second, third, facing, allowDegenerate) ||
       !normalAttributeMatchesTriangle(normals, offset, normal)) { return false }
   }
   return true
@@ -82,6 +83,14 @@ export const indexedTrianglesHaveOutwardNormals = (
   return true
 }
 
+type CoordinateRange = Readonly<{ minimum: number; size: number }>
+
+const coordinateRange = (positions: ArrayLike<number>, axis: number, vertexCount: number): CoordinateRange => {
+  const values = Array.from({ length: vertexCount }, (_unused, vertex) => positions[vertex * POSITION_COMPONENT_COUNT + axis] ?? ZERO)
+  const minimum = Math.min(...values)
+  return { minimum, size: Math.max(...values) - minimum }
+}
+
 export const faceUvsMatchPositionCoordinates = (
   positions: ArrayLike<number> | undefined,
   uvs: ArrayLike<number> | undefined,
@@ -91,18 +100,14 @@ export const faceUvsMatchPositionCoordinates = (
   if (positions === undefined || uvs === undefined || positions.length % POSITION_COMPONENT_COUNT !== ZERO ||
     uvs.length * POSITION_COMPONENT_COUNT !== positions.length * UV_COMPONENT_COUNT) { return false }
   const vertexCount = positions.length / POSITION_COMPONENT_COUNT
-  const uValues = Array.from({ length: vertexCount }, (_unused, vertex) => positions[vertex * POSITION_COMPONENT_COUNT + uAxis] ?? ZERO)
-  const vValues = Array.from({ length: vertexCount }, (_unused, vertex) => positions[vertex * POSITION_COMPONENT_COUNT + vAxis] ?? ZERO)
-  const uMin = Math.min(...uValues)
-  const uRange = Math.max(...uValues) - uMin
-  const vMin = Math.min(...vValues)
-  const vRange = Math.max(...vValues) - vMin
-  if (uRange === ZERO || vRange === ZERO) { return false }
+  const uRange = coordinateRange(positions, uAxis, vertexCount)
+  const vRange = coordinateRange(positions, vAxis, vertexCount)
+  if (uRange.size === ZERO || vRange.size === ZERO) { return false }
   for (let vertex = ZERO; vertex < vertexCount; vertex += ONE) {
     const positionOffset = vertex * POSITION_COMPONENT_COUNT
     const uvOffset = vertex * UV_COMPONENT_COUNT
-    const expectedU = ((positions[positionOffset + uAxis] ?? ZERO) - uMin) / uRange
-    const expectedV = ((positions[positionOffset + vAxis] ?? ZERO) - vMin) / vRange
+    const expectedU = ((positions[positionOffset + uAxis] ?? ZERO) - uRange.minimum) / uRange.size
+    const expectedV = ((positions[positionOffset + vAxis] ?? ZERO) - vRange.minimum) / vRange.size
     if (Math.abs(expectedU - (uvs[uvOffset] ?? ZERO)) > UV_TOLERANCE ||
       Math.abs(expectedV - (uvs[uvOffset + ONE] ?? ZERO)) > UV_TOLERANCE) { return false }
   }

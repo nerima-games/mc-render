@@ -743,7 +743,7 @@ const drawTexturedCracks = <
   const meshes = target.shape.boxes.flatMap((box) => FACES.map((face) => makeQuadMesh(context.surface, {
     opacity,
     positions: quadPositions(faceCorners(box, target.position, face)),
-    reverseWinding: face.reverseWinding,
+    reverseWinding: face.reverseWinding ?? false,
     texture,
   })))
   meshes.forEach((mesh) => {

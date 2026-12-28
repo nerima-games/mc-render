@@ -427,7 +427,7 @@ describe('interaction renderer', () => {
       expect(itemUvs?.count).toBe(36)
       expect(itemNormals?.itemSize).toBe(3)
       expect(triangleSoupHasNormalsFacing(itemPositions?.array, itemNormals?.array, {
-        kind: 'outward', center: new Vector3(0.5, 0.5, 0.5),
+        kind: 'outward', center: new Vector3(),
       })).toBe(true)
       const faceUvs = Array.from({ length: 6 }, (_unused, faceIndex) =>
         Array.from(itemUvs?.array.slice(faceIndex * 12, (faceIndex + 1) * 12) ?? []),

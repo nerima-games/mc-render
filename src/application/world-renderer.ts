@@ -275,6 +275,7 @@ const FIRST_FACE_INDEX = 0
 const SECOND_FACE_INDEX = 1
 const THIRD_FACE_INDEX = 2
 const FOURTH_FACE_INDEX = 5
+const FIRST_COMPONENT_INDEX = 0
 const POSITION_X_COMPONENT = 0
 const POSITION_Y_COMPONENT = 1
 const POSITION_Z_COMPONENT = 2
@@ -1612,7 +1613,7 @@ const writeCubeFace = (
   const second = CUBE_CORNERS[face[CUBE_FACE_CORNER_1]]
   const third = CUBE_CORNERS[face[CUBE_FACE_CORNER_2]]
   const faceNormals = triangleNormals(new Float32Array([...first, ...second, ...third]))
-  const normal = faceNormals.subarray(ZERO, POSITION_COMPONENTS)
+  const normal = faceNormals.subarray(FIRST_COMPONENT_INDEX, POSITION_COMPONENTS)
   for (const cornerIndex of ENTITY_CUBE_FACE_CORNER_INDICES) {
     const cubeCornerIndex = face[cornerIndex]
     const vertexIndex = faceIndex * UNIT_CUBE_FACE_VERTEX_COUNT + cornerIndex

@@ -30,7 +30,7 @@ describe('held tool renderer', () => {
       const position = geometry.getAttribute('position')
       const normal = geometry.getAttribute('normal')
       expect(normal?.itemSize).toBe(3)
-      expect(triangleSoupHasNormalsFacing(position.array, normal?.array, { kind: 'camera' })).toBe(true)
+      expect(triangleSoupHasNormalsFacing(position.array, normal?.array, { kind: 'camera' }, true)).toBe(true)
     }
     renderer.dispose()
   })

@@ -105,7 +105,6 @@ const makePositions = <TTexture extends RenderPresentationTexture, TGeometry ext
 }> => {
   const positions = new Float32Array(length)
   const normals = new Float32Array(length)
-  writeTriangleNormals(positions, normals)
   const position = new surface.BufferAttribute(positions, makePresentationItemSize(THREE))
   const normal = new surface.BufferAttribute(normals, makePresentationItemSize(THREE))
   geometry.setAttribute('position', position)
