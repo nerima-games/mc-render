@@ -44,6 +44,7 @@ import {
 } from './render-presentation-surface.js'
 import type { RenderPresentationTexture, RenderPresentationTextures } from './render-presentation-assets.js'
 import { Result, Schema } from 'effect'
+import { triangleNormals } from './triangle-normal.js'
 
 type Axis = 'x' | 'y' | 'z'
 type Geometry = PresentationBufferGeometry
@@ -258,6 +259,7 @@ const selectionOffset = (coordinate: number, blockAxis: number): number => {
 
 type Face = Readonly<{
   axis: Axis
+  reverseWinding?: boolean
   sign: typeof FACE_SIGN[keyof typeof FACE_SIGN]
   u: Axis
   v: Axis
@@ -265,10 +267,10 @@ type Face = Readonly<{
 
 const FACES: ReadonlyArray<Face> = [
   { axis: 'x', sign: FACE_SIGN.negative, u: 'z', v: 'y' },
-  { axis: 'x', sign: FACE_SIGN.positive, u: 'z', v: 'y' },
+  { axis: 'x', reverseWinding: true, sign: FACE_SIGN.positive, u: 'z', v: 'y' },
   { axis: 'y', sign: FACE_SIGN.negative, u: 'x', v: 'z' },
-  { axis: 'y', sign: FACE_SIGN.positive, u: 'x', v: 'z' },
-  { axis: 'z', sign: FACE_SIGN.negative, u: 'x', v: 'y' },
+  { axis: 'y', reverseWinding: true, sign: FACE_SIGN.positive, u: 'x', v: 'z' },
+  { axis: 'z', reverseWinding: true, sign: FACE_SIGN.negative, u: 'x', v: 'y' },
   { axis: 'z', sign: FACE_SIGN.positive, u: 'x', v: 'y' },
 ]
 
@@ -363,6 +365,21 @@ const makeGeometry = <
   return geometry
 }
 
+const makeTriangleMeshGeometry = <
+  TTexture extends RenderPresentationTexture,
+  TGeometry extends Geometry,
+  TBasicMaterial extends BasicMaterial<TTexture>,
+  TLineMaterial extends LineMaterial,
+  TPointsMaterial extends PresentationMaterial,
+>(
+  surface: Surface<TTexture, TGeometry, TBasicMaterial, TLineMaterial, TPointsMaterial>,
+  positions: Float32Array,
+): TGeometry => {
+  const geometry = makeGeometry(surface, positions)
+  geometry.setAttribute('normal', new surface.BufferAttribute(triangleNormals(positions), makePresentationItemSize(THREE)))
+  return geometry
+}
+
 const makeLineMesh = <
   TTexture extends RenderPresentationTexture,
   TGeometry extends Geometry,
@@ -394,7 +411,7 @@ const makeBasicMesh = <
   surface: Surface<TTexture, TGeometry, TBasicMaterial, TLineMaterial, TPointsMaterial>,
   { positions, material, uv }: BasicMeshInput<TBasicMaterial>,
 ): DrawnObject<TGeometry, TBasicMaterial> => {
-  const geometry = makeGeometry(surface, positions)
+  const geometry = makeTriangleMeshGeometry(surface, positions)
   if (uv !== undefined) {
     geometry.setAttribute('uv', new surface.BufferAttribute(uv, makePresentationItemSize(TWO)))
   }
@@ -445,21 +462,21 @@ const crackLinePositions = (target: InteractionTarget, stage: number): Float32Ar
 
 type QuadCorners = readonly [InteractionVector3, InteractionVector3, InteractionVector3, InteractionVector3]
 
-const faceCorners = (box: InteractionBox, position: InteractionVector3, face: Face): QuadCorners => [
-  pointOnFace({ box, face, position, u: UNIT_MIN, v: UNIT_MIN }),
-  pointOnFace({ box, face, position, u: UNIT_MAX, v: UNIT_MIN }),
-  pointOnFace({ box, face, position, u: UNIT_MAX, v: UNIT_MAX }),
-  pointOnFace({ box, face, position, u: UNIT_MIN, v: UNIT_MAX }),
-]
+const faceCorners = (box: InteractionBox, position: InteractionVector3, face: Face): QuadCorners => {
+  const lowerLeft = pointOnFace({ box, face, position, u: UNIT_MIN, v: UNIT_MIN })
+  const lowerRight = pointOnFace({ box, face, position, u: UNIT_MAX, v: UNIT_MIN })
+  const upperRight = pointOnFace({ box, face, position, u: UNIT_MAX, v: UNIT_MAX })
+  const upperLeft = pointOnFace({ box, face, position, u: UNIT_MIN, v: UNIT_MAX })
+  if (face.reverseWinding) { return [lowerLeft, upperLeft, upperRight, lowerRight] }
+  return [lowerLeft, lowerRight, upperRight, upperLeft]
+}
 
-const faceUvs = (): Float32Array => new Float32Array([
-  UNIT_MIN, UNIT_MIN,
-  UNIT_MAX, UNIT_MIN,
-  UNIT_MAX, UNIT_MAX,
-  UNIT_MIN, UNIT_MIN,
-  UNIT_MAX, UNIT_MAX,
-  UNIT_MIN, UNIT_MAX,
-])
+const faceUvs = (reverseWinding = false): Float32Array => {
+  if (reverseWinding) {
+    return new Float32Array([UNIT_MIN, UNIT_MIN, UNIT_MIN, UNIT_MAX, UNIT_MAX, UNIT_MAX, UNIT_MIN, UNIT_MIN, UNIT_MAX, UNIT_MAX, UNIT_MAX, UNIT_MIN])
+  }
+  return new Float32Array([UNIT_MIN, UNIT_MIN, UNIT_MAX, UNIT_MIN, UNIT_MAX, UNIT_MAX, UNIT_MIN, UNIT_MIN, UNIT_MAX, UNIT_MAX, UNIT_MIN, UNIT_MAX])
+}
 
 type UvBounds = Readonly<{ u0: number; v0: number; u1: number; v1: number }>
 type CubeFaceUvBounds = readonly [UvBounds, UvBounds, UvBounds, UvBounds, UvBounds, UvBounds]
@@ -562,10 +579,10 @@ const makeQuadMesh = <
   TPointsMaterial extends PresentationMaterial,
 >(
   surface: Surface<TTexture, TGeometry, TBasicMaterial, TLineMaterial, TPointsMaterial>,
-  { positions, texture, opacity }: Readonly<{ positions: Float32Array; texture: TTexture; opacity: number }>,
+  { positions, texture, opacity, reverseWinding = false }: Readonly<{ positions: Float32Array; texture: TTexture; opacity: number; reverseWinding?: boolean }>,
 ): DrawnObject<TGeometry, TBasicMaterial> => {
-  const geometry = makeGeometry(surface, positions)
-  geometry.setAttribute('uv', new surface.BufferAttribute(faceUvs(), makePresentationItemSize(TWO)))
+  const geometry = makeTriangleMeshGeometry(surface, positions)
+  geometry.setAttribute('uv', new surface.BufferAttribute(faceUvs(reverseWinding), makePresentationItemSize(TWO)))
   const material = new surface.MeshBasicMaterial({
     color: makePresentationColor(CRACK_COLOR),
     depthTest: true,
@@ -728,6 +745,7 @@ const drawTexturedCracks = <
   const meshes = target.shape.boxes.flatMap((box) => FACES.map((face) => makeQuadMesh(context.surface, {
     opacity,
     positions: quadPositions(faceCorners(box, target.position, face)),
+    reverseWinding: face.reverseWinding ?? false,
     texture,
   })))
   meshes.forEach((mesh) => {
@@ -857,8 +875,13 @@ const updateHeldItemFaceGeometry = <
     top: tileUvBounds(faceTileIndices.top),
   })
   return Result.map(faceBounds, (bounds) => {
+    const positions = cubePositions(ITEM_WIDTH, ITEM_HEIGHT, ITEM_DEPTH)
     input.heldItem.geometry.setAttribute('position', new input.surface.BufferAttribute(
-      cubePositions(ITEM_WIDTH, ITEM_HEIGHT, ITEM_DEPTH),
+      positions,
+      makePresentationItemSize(THREE),
+    ))
+    input.heldItem.geometry.setAttribute('normal', new input.surface.BufferAttribute(
+      triangleNormals(positions),
       makePresentationItemSize(THREE),
     ))
     input.heldItem.geometry.setAttribute('uv', new input.surface.BufferAttribute(
@@ -891,8 +914,13 @@ const updateTemporaryHeldItem = <
   TPointsMaterial extends PresentationMaterial,
 >(input: HeldItemUpdateContext<TTexture, TGeometry, TBasicMaterial, TLineMaterial, TPointsMaterial> & Readonly<{ category: TemporaryNonBlockCategory }>): void => {
   const profile = TEMPORARY_ITEM_PROFILES[input.category]
+  const positions = cubePositions(profile.width, profile.height, profile.depth)
   input.heldItem.geometry.setAttribute('position', new input.surface.BufferAttribute(
-    cubePositions(profile.width, profile.height, profile.depth),
+    positions,
+    makePresentationItemSize(THREE),
+  ))
+  input.heldItem.geometry.setAttribute('normal', new input.surface.BufferAttribute(
+    triangleNormals(positions),
     makePresentationItemSize(THREE),
   ))
   input.heldItem.material.map = null

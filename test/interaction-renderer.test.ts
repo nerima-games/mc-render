@@ -1,6 +1,7 @@
 import { describe, expect, it } from '@effect/vitest'
 import * as FastCheck from 'fast-check'
 import { Effect, Result, Schema } from 'effect'
+import { Vector3 } from 'three'
 import {
   HeldItemDescriptorSchema,
   InteractionFrameInputSchema,
@@ -10,7 +11,12 @@ import {
   createInteractionRenderer,
   type TemporaryNonBlockCategory,
 } from '../src/application/interaction-renderer'
+import { faceUvsMatchPositionCoordinates, triangleSoupHasNormalsFacing } from './support/triangle-geometry'
 import { InteractionVisualInputErrorSchema } from '../src/domain/interaction-visuals'
+
+const POSITION_X_AXIS = 0
+const POSITION_Y_AXIS = 1
+const POSITION_Z_AXIS = 2
 import type {
   PresentationBasicMaterial,
   PresentationBasicMaterialOptions,
@@ -385,9 +391,44 @@ describe('interaction renderer', () => {
       expect(worldChildren[7]?.geometry.attributes.get('position')?.count).toBe(60)
       expect(arm.material.map).toBe(armTexture)
       expect(arm.geometry.attributes.get('uv')?.count).toBe(36)
+      expect(triangleSoupHasNormalsFacing(
+        arm.geometry.attributes.get('position')?.array,
+        arm.geometry.attributes.get('normal')?.array,
+        { kind: 'outward', center: new Vector3() },
+      )).toBe(true)
+      expect(cameraChildren(renderer).slice(1).every((child) => {
+        const mesh = fakeMesh(child)
+        return triangleSoupHasNormalsFacing(
+          mesh.geometry.attributes.get('position')?.array,
+          mesh.geometry.attributes.get('normal')?.array,
+          { kind: 'camera' },
+        )
+      })).toBe(true)
+      expect(worldChildren.slice(1, 7).every((mesh) => triangleSoupHasNormalsFacing(
+        mesh.geometry.attributes.get('position')?.array,
+        mesh.geometry.attributes.get('normal')?.array,
+        { kind: 'outward', center: new Vector3(0.5, 0.5, 0.5) },
+      ))).toBe(true)
+      const crackAxes = [
+        [POSITION_Z_AXIS, POSITION_Y_AXIS], [POSITION_Z_AXIS, POSITION_Y_AXIS],
+        [POSITION_X_AXIS, POSITION_Z_AXIS], [POSITION_X_AXIS, POSITION_Z_AXIS],
+        [POSITION_X_AXIS, POSITION_Y_AXIS], [POSITION_X_AXIS, POSITION_Y_AXIS],
+      ] as const
+      expect(worldChildren.slice(1, 7).every((mesh, faceIndex) => faceUvsMatchPositionCoordinates(
+        mesh.geometry.attributes.get('position')?.array,
+        mesh.geometry.attributes.get('uv')?.array,
+        crackAxes[faceIndex]?.[0] ?? POSITION_X_AXIS,
+        crackAxes[faceIndex]?.[1] ?? POSITION_Y_AXIS,
+      ))).toBe(true)
       expect(heldItem.material.map).toBe(atlasTexture)
       const itemUvs = heldItem.geometry.attributes.get('uv')
+      const itemPositions = heldItem.geometry.attributes.get('position')
+      const itemNormals = heldItem.geometry.attributes.get('normal')
       expect(itemUvs?.count).toBe(36)
+      expect(itemNormals?.itemSize).toBe(3)
+      expect(triangleSoupHasNormalsFacing(itemPositions?.array, itemNormals?.array, {
+        kind: 'outward', center: new Vector3(),
+      })).toBe(true)
       const faceUvs = Array.from({ length: 6 }, (_unused, faceIndex) =>
         Array.from(itemUvs?.array.slice(faceIndex * 12, (faceIndex + 1) * 12) ?? []),
       )

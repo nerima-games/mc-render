@@ -166,6 +166,7 @@ import type { MirroredCameraState } from '../domain/camera-mirror.js'
 import type { PostProcessingStep } from '../domain/post-processing.js'
 import type { TileUvBounds } from '../domain/texture-atlas.js'
 import { makeThreeWeatherPrecipitation } from './three-weather-runtime.js'
+import { triangleNormals } from './triangle-normal.js'
 import { waterShaderSource } from '../domain/water-shader.js'
 // oxlint-disable-next-line sort-imports
 import { requiresForceSinglePass } from '../domain/material-policy.js'
@@ -274,6 +275,7 @@ const FIRST_FACE_INDEX = 0
 const SECOND_FACE_INDEX = 1
 const THIRD_FACE_INDEX = 2
 const FOURTH_FACE_INDEX = 5
+const FIRST_COMPONENT_INDEX = 0
 const POSITION_X_COMPONENT = 0
 const POSITION_Y_COMPONENT = 1
 const POSITION_Z_COMPONENT = 2
@@ -1388,6 +1390,15 @@ type ReconcileContext = {
 
 const NO_ENTITY_ROTATION = 0
 const ITEM_CENTER_Z = 0
+const ITEM_ICON_NORMAL_X = 0
+const ITEM_ICON_NORMAL_Y = 0
+const ITEM_ICON_NORMAL_Z = 1
+const ITEM_ICON_NORMALS = [
+  ITEM_ICON_NORMAL_X, ITEM_ICON_NORMAL_Y, ITEM_ICON_NORMAL_Z,
+  ITEM_ICON_NORMAL_X, ITEM_ICON_NORMAL_Y, ITEM_ICON_NORMAL_Z,
+  ITEM_ICON_NORMAL_X, ITEM_ICON_NORMAL_Y, ITEM_ICON_NORMAL_Z,
+  ITEM_ICON_NORMAL_X, ITEM_ICON_NORMAL_Y, ITEM_ICON_NORMAL_Z,
+] as const
 const ITEM_ROTATION_X = 0
 const ITEM_ICON_CENTER_Y = 0.2
 const ITEM_ICON_UV_COMPONENTS = 2
@@ -1506,8 +1517,8 @@ const CUBE_FACE_TRIANGLE_CORNER_INDICES = [
   CUBE_FACE_CORNER_1,
   CUBE_FACE_CORNER_2,
   CUBE_FACE_CORNER_0,
+  CUBE_FACE_CORNER_2,
   CUBE_FACE_CORNER_3,
-  CUBE_FACE_CORNER_1,
 ] as const
 
 /** Each face needs its own four vertices so all six faces can use the complete atlas tile. */
@@ -1584,8 +1595,44 @@ const ENTITY_CUBE_FACE_CORNER_INDICES = [
   CUBE_VERTEX_3,
 ] as const
 
+type EntityCubeBuffers = { colors: Uint8Array; normals: Float32Array; positions: Float32Array; uvs: Float32Array }
+type CubeFaceVertexInput = Readonly<{
+  buffers: EntityCubeBuffers
+  color: readonly [number, number, number]
+  cornerIndex: typeof ENTITY_CUBE_FACE_CORNER_INDICES[number]
+  face: CubeFace
+  faceIndex: number
+  faceUvs: EntityFaceUvSet
+  normal: Float32Array
+  brightnessFactor: number
+}>
+
+const cubeFaceNormal = (face: CubeFace): Float32Array => {
+  const first = CUBE_CORNERS[face[CUBE_FACE_CORNER_0]]
+  const second = CUBE_CORNERS[face[CUBE_FACE_CORNER_1]]
+  const third = CUBE_CORNERS[face[CUBE_FACE_CORNER_2]]
+  return triangleNormals(new Float32Array([...first, ...second, ...third])).subarray(FIRST_COMPONENT_INDEX, POSITION_COMPONENTS)
+}
+
+const writeCubeFaceVertex = (input: CubeFaceVertexInput): void => {
+  const { buffers, color, cornerIndex, face, faceIndex, faceUvs, normal, brightnessFactor } = input
+  const cubeCornerIndex = face[cornerIndex]
+  const vertexIndex = faceIndex * UNIT_CUBE_FACE_VERTEX_COUNT + cornerIndex
+  const positionOffset = vertexIndex * POSITION_COMPONENTS
+  buffers.positions.set(CUBE_CORNERS[cubeCornerIndex], positionOffset)
+  buffers.normals.set(normal, positionOffset)
+  const colorOffset = vertexIndex * COLOR_COMPONENTS
+  buffers.colors.set([
+    Math.round(color[RED_COLOR_COMPONENT_INDEX] * brightnessFactor),
+    Math.round(color[GREEN_COLOR_COMPONENT_INDEX] * brightnessFactor),
+    Math.round(color[BLUE_COLOR_COMPONENT_INDEX] * brightnessFactor),
+  ], colorOffset)
+  const uvOffset = vertexIndex * ENTITY_UV_COMPONENTS
+  buffers.uvs.set(faceUvs[cornerIndex], uvOffset)
+}
+
 const CUBE_FACES: ReadonlyArray<CubeFace> = [
-  [CUBE_VERTEX_0, CUBE_VERTEX_2, CUBE_VERTEX_1, CUBE_VERTEX_3],
+  [CUBE_VERTEX_0, CUBE_VERTEX_3, CUBE_VERTEX_2, CUBE_VERTEX_1],
   [CUBE_VERTEX_4, CUBE_VERTEX_5, CUBE_VERTEX_6, CUBE_VERTEX_7],
   [CUBE_VERTEX_0, CUBE_VERTEX_4, CUBE_VERTEX_7, CUBE_VERTEX_3],
   [CUBE_VERTEX_1, CUBE_VERTEX_2, CUBE_VERTEX_6, CUBE_VERTEX_5],
@@ -1605,52 +1652,47 @@ const writeCubeFace = (
   color: readonly [number, number, number],
   brightnessFactor: number,
   faceUvs: EntityFaceUvSet,
-  buffers: { positions: Float32Array; colors: Uint8Array; uvs: Float32Array },
+  buffers: EntityCubeBuffers,
 ): void => {
+  const normal = cubeFaceNormal(face)
   for (const cornerIndex of ENTITY_CUBE_FACE_CORNER_INDICES) {
-    const cubeCornerIndex = face[cornerIndex]
-    const vertexIndex = faceIndex * UNIT_CUBE_FACE_VERTEX_COUNT + cornerIndex
-    const positionOffset = vertexIndex * POSITION_COMPONENTS
-    const colorOffset = vertexIndex * COLOR_COMPONENTS
-    const uvOffset = vertexIndex * ENTITY_UV_COMPONENTS
-    buffers.positions.set(CUBE_CORNERS[cubeCornerIndex], positionOffset)
-    buffers.colors.set([
-      Math.round(color[RED_COLOR_COMPONENT_INDEX] * brightnessFactor),
-      Math.round(color[GREEN_COLOR_COMPONENT_INDEX] * brightnessFactor),
-      Math.round(color[BLUE_COLOR_COMPONENT_INDEX] * brightnessFactor),
-    ], colorOffset)
-    const faceUv = faceUvs[cornerIndex]
-    buffers.uvs.set(faceUv, uvOffset)
+    writeCubeFaceVertex({ brightnessFactor, buffers, color, cornerIndex, face, faceIndex, faceUvs, normal })
   }
 }
 
-const writeCubeFaceIndices = (faceIndex: number, indices: Uint32Array): void => {
-  for (const [index, cornerIndex] of CUBE_FACE_TRIANGLE_CORNER_INDICES.entries()) {
+const writeCubeFaceIndices = (faceIndex: number, indices: Uint32Array): void =>
+  CUBE_FACE_TRIANGLE_CORNER_INDICES.forEach((cornerIndex, index) => {
     indices[faceIndex * UNIT_CUBE_FACE_TRIANGLE_INDEX_COUNT + index] =
       faceIndex * UNIT_CUBE_FACE_VERTEX_COUNT + cornerIndex
-  }
-}
+  })
+
+type EntityCubeGeometryBuffers = EntityCubeBuffers & Readonly<{ indices: Uint32Array }>
+
+const makeEntityCubeGeometryBuffers = (): EntityCubeGeometryBuffers => ({
+  colors: new Uint8Array(UNIT_CUBE_VERTEX_COUNT * COLOR_COMPONENTS),
+  indices: new Uint32Array(UNIT_CUBE_FACE_COUNT * UNIT_CUBE_FACE_TRIANGLE_INDEX_COUNT),
+  normals: new Float32Array(UNIT_CUBE_VERTEX_COUNT * POSITION_COMPONENTS),
+  positions: new Float32Array(UNIT_CUBE_VERTEX_COUNT * POSITION_COMPONENTS),
+  uvs: new Float32Array(UNIT_CUBE_VERTEX_COUNT * ENTITY_UV_COMPONENTS),
+})
 
 const unitCubeBuffers = (
   color: readonly [number, number, number],
   brightnessFactor: number,
   textureCoordinates: EntityVisualPlan['textureCoordinates'],
 ) => {
-  const positions = new Float32Array(UNIT_CUBE_VERTEX_COUNT * POSITION_COMPONENTS)
-  const colors = new Uint8Array(UNIT_CUBE_VERTEX_COUNT * COLOR_COMPONENTS)
-  const uvs = new Float32Array(UNIT_CUBE_VERTEX_COUNT * ENTITY_UV_COMPONENTS)
-  const indices = new Uint32Array(UNIT_CUBE_FACE_COUNT * UNIT_CUBE_FACE_TRIANGLE_INDEX_COUNT)
+  const buffers = makeEntityCubeGeometryBuffers()
   const faceUvs = entityFaceUvs(textureCoordinates)
-  const buffers = { colors, positions, uvs }
   for (const [faceIndex, face] of CUBE_FACES.entries()) {
     writeCubeFace(faceIndex, face, color, brightnessFactor, faceUvs, buffers)
-    writeCubeFaceIndices(faceIndex, indices)
+    writeCubeFaceIndices(faceIndex, buffers.indices)
   }
-  return { colors, indices, positions, uvs }
+  return buffers
 }
 
 const itemIconBuffers = (bounds: TileUvBounds) => ({
   indices: new Uint32Array(ITEM_ICON_QUAD_INDICES),
+  normals: new Float32Array(ITEM_ICON_NORMALS),
   positions: new Float32Array([
     CUBE_MIN, CUBE_MIN, ITEM_CENTER_Z,
     CUBE_MAX, CUBE_MIN, ITEM_CENTER_Z,
@@ -2140,6 +2182,7 @@ export const makeWorldRenderer = <
           'color',
           new three.BufferAttribute(buffers.colors, COLOR_COMPONENTS, true),
         )
+        geometry.setAttribute('normal', new three.BufferAttribute(buffers.normals, POSITION_COMPONENTS, false))
         geometry.setAttribute('uv', new three.BufferAttribute(buffers.uvs, ENTITY_UV_COMPONENTS, false))
         geometry.setIndex(new three.BufferAttribute(buffers.indices, INDEX_ITEM_SIZE, false))
         geometry.computeBoundingSphere()
@@ -2239,6 +2282,7 @@ export const makeWorldRenderer = <
           'position',
           new three.BufferAttribute(buffers.positions, POSITION_COMPONENTS, false),
         )
+        geometry.setAttribute('normal', new three.BufferAttribute(buffers.normals, POSITION_COMPONENTS, false))
         geometry.setAttribute(
           'uv',
           new three.BufferAttribute(buffers.uvs, ITEM_ICON_UV_COMPONENTS, false),

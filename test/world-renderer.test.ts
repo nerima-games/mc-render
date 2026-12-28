@@ -18,6 +18,7 @@ import { Effect, Result, Schema } from 'effect'
 import * as FastCheck from 'fast-check'
 import { vi } from 'vitest'
 import * as entityVisualPlanner from '../src/application/entity-visual-plan'
+import { indexedTrianglesHaveOutwardNormals } from './support/triangle-geometry'
 import { EntityRenderFrameInputSchema } from '../src/index'
 import { ENTITY_MODEL_CATALOG } from '../src/domain/entity-model-catalog'
 import { ENTITY_MODEL_TEXTURE_ATLAS } from '../src/domain/entity-model-textures.js'
@@ -1079,17 +1080,28 @@ describe('entity meshes in the scene', () => {
 
       const [unverifiedFirstMesh] = three.meshes()
       const firstMesh = requiredTestValue(unverifiedFirstMesh)
-      const uvAttribute = firstMesh?.geometry.attributes.get('uv')
-      const zombieTexture = ENTITY_MODEL_TEXTURE_ATLAS.entries.find(({ kind }) => kind === 'zombie')
-      expect(firstMesh?.material).toBe(entityMaterial)
-      expect(uvAttribute?.itemSize).toBe(2)
-      expect(uvAttribute?.array).toHaveLength(48)
-      expect(Array.from(uvAttribute?.array.slice(0, 2) ?? [])).toStrictEqual(zombieTexture?.uv.slice(0, 2))
-      const [uMinimum, vMinimum, uMaximum, vMaximum] = zombieTexture?.uv ?? []
+      const uvAttribute = requiredTestValue(firstMesh.geometry.attributes.get('uv'))
+      const positionAttribute = requiredTestValue(firstMesh.geometry.attributes.get('position'))
+      const indexAttribute = requiredTestValue(firstMesh.geometry.index())
+      const normalAttribute = requiredTestValue(firstMesh.geometry.attributes.get('normal'))
+      const zombieTexture = requiredTestValue(ENTITY_MODEL_TEXTURE_ATLAS.entries.find(({ kind }) => kind === 'zombie'))
+      expect(firstMesh.material).toBe(entityMaterial)
+      expect(uvAttribute.itemSize).toBe(2)
+      expect(uvAttribute.array).toHaveLength(48)
+      expect(Array.from(uvAttribute.array.slice(0, 2))).toStrictEqual(zombieTexture.uv.slice(0, 2))
+      const [uMinimum, vMinimum, uMaximum, vMaximum] = zombieTexture.uv
       const faceUvs = [uMinimum, vMinimum, uMinimum, vMaximum, uMaximum, vMaximum, uMaximum, vMinimum]
-      expect(Array.from(uvAttribute?.array ?? [])).toStrictEqual(
+      expect(Array.from(uvAttribute.array)).toStrictEqual(
         Array.from({ length: ENTITY_CUBE_FACE_COUNT }, () => faceUvs).flat(),
       )
+      expect(indexAttribute.array).toHaveLength(ENTITY_CUBE_FACE_COUNT * 6)
+      expect(indexedTrianglesHaveOutwardNormals(
+        positionAttribute.array,
+        indexAttribute.array,
+        normalAttribute.array,
+      )).toBe(true)
+      expect(normalAttribute.itemSize).toBe(3)
+      expect(normalAttribute.array).toHaveLength(ENTITY_CUBE_FACE_COUNT * 4 * 3)
       yield* renderer.dispose
     }),
   )
@@ -1919,12 +1931,15 @@ describe('entity meshes in the scene', () => {
       }
       const [mesh] = three.meshes()
       const uvAttribute = mesh?.geometry.attributes.get('uv')
+      const normalAttribute = mesh?.geometry.attributes.get('normal')
       expect(uvAttribute?.array).toStrictEqual(new Float32Array([
         bounds.success.u0, bounds.success.v0,
         bounds.success.u1, bounds.success.v0,
         bounds.success.u1, bounds.success.v1,
         bounds.success.u0, bounds.success.v1,
       ]))
+      expect(normalAttribute?.itemSize).toBe(3)
+      expect(normalAttribute?.array).toStrictEqual(new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1]))
       expect(mesh?.material).toMatchObject({ map: itemIconAtlasTexture })
       expect(mesh?.material.transparent).toBe(true)
       expect(mesh?.material.forceSinglePass).toBe(true)

@@ -2,6 +2,7 @@ import { describe, expect, it } from '@effect/vitest'
 import { Result } from 'effect'
 import * as THREE from 'three'
 import { createHeldToolRenderer } from '../src/application/held-tool-renderer'
+import { triangleSoupHasNormalsFacing } from './support/triangle-geometry'
 
 const surface = { ...THREE, BufferGeometry: class extends THREE.BufferGeometry<THREE.NormalBufferAttributes> {} }
 const frame = { aspect: 1, effectiveFov: 75, spinRadians: 0 }
@@ -20,6 +21,20 @@ const inside = (vertices: Float32Array, x: number, y: number): boolean => {
 }
 
 describe('held tool renderer', () => {
+  it('provides a face normal for every held item and aperture mask triangle', () => {
+    const renderer = createHeldToolRenderer(surface)
+    expect(Result.isSuccess(renderer.update({ ...frame, aspect: 1, view: { kind: 'spyglass', active: true } }))).toBe(true)
+    const group = renderer.object as THREE.Group
+    for (const child of group.children) {
+      const { geometry } = child as THREE.Mesh<THREE.BufferGeometry>
+      const position = geometry.getAttribute('position')
+      const normal = geometry.getAttribute('normal')
+      expect(normal?.itemSize).toBe(3)
+      expect(triangleSoupHasNormalsFacing(position.array, normal?.array, { kind: 'camera' }, true)).toBe(true)
+    }
+    renderer.dispose()
+  })
+
   it('covers every sampled point outside the aperture at landscape and portrait aspect ratios', () => {
     for (const aspect of [1, 4 / 3, 16 / 9, 21 / 9, 844 / 390, 390 / 844]) {
       const renderer = createHeldToolRenderer(surface)
