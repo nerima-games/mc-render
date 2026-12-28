@@ -48,7 +48,7 @@ export const triangleSoupHasNormalsFacing = (
   facing: Facing,
   allowDegenerate = false,
 ): boolean => {
-  if (positions === undefined || normals === undefined || positions.length !== normals.length ||
+  if (positions === undefined || normals === undefined || positions.length === ZERO || positions.length !== normals.length ||
     positions.length % TRIANGLE_COMPONENT_COUNT !== ZERO) { return false }
   for (let offset = ZERO; offset < positions.length; offset += TRIANGLE_COMPONENT_COUNT) {
     const first = pointAt(positions, offset)
@@ -66,7 +66,7 @@ export const indexedTrianglesHaveOutwardNormals = (
   indices: ArrayLike<number> | undefined,
   normals: ArrayLike<number> | undefined,
 ): boolean => {
-  if (positions === undefined || indices === undefined || normals === undefined ||
+  if (positions === undefined || indices === undefined || normals === undefined || positions.length === ZERO || indices.length === ZERO ||
     normals.length !== positions.length || indices.length % TRIANGLE_VERTEX_COUNT !== ZERO) { return false }
   for (let offset = ZERO; offset < indices.length; offset += TRIANGLE_VERTEX_COUNT) {
     const first = pointAt(positions, (indices[offset] ?? ZERO) * POSITION_COMPONENT_COUNT)
@@ -100,6 +100,7 @@ export const faceUvsMatchPositionCoordinates = (
   if (positions === undefined || uvs === undefined || positions.length % POSITION_COMPONENT_COUNT !== ZERO ||
     uvs.length * POSITION_COMPONENT_COUNT !== positions.length * UV_COMPONENT_COUNT) { return false }
   const vertexCount = positions.length / POSITION_COMPONENT_COUNT
+  if (vertexCount === ZERO) { return false }
   const uRange = coordinateRange(positions, uAxis, vertexCount)
   const vRange = coordinateRange(positions, vAxis, vertexCount)
   if (uRange.size === ZERO || vRange.size === ZERO) { return false }
