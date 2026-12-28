@@ -10,9 +10,9 @@ const ZERO_NORMAL = [ZERO, ZERO, ZERO] as const
 type Vector = readonly [number, number, number]
 
 const edgeFrom = (positions: Float32Array, offset: number, vertexOffset: number): Vector => [
-  (positions[offset + vertexOffset] ?? ZERO) - (positions[offset] ?? ZERO),
-  (positions[offset + vertexOffset + ONE] ?? ZERO) - (positions[offset + ONE] ?? ZERO),
-  (positions[offset + vertexOffset + TWO] ?? ZERO) - (positions[offset + TWO] ?? ZERO),
+  positions[offset + vertexOffset]! - positions[offset]!,
+  positions[offset + vertexOffset + ONE]! - positions[offset + ONE]!,
+  positions[offset + vertexOffset + TWO]! - positions[offset + TWO]!,
 ]
 
 const cross = ([abx, aby, abz]: Vector, [acx, acy, acz]: Vector): Vector => [
