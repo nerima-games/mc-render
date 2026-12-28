@@ -3,9 +3,9 @@ import {
   type PresentationBasicMaterial, type PresentationItemSize, type PresentationMaterial, type PresentationObject3D,
   RENDER_PRESENTATION_SIDE, type RenderPresentationSurface, makePresentationColor, makePresentationItemSize,
 } from './render-presentation-surface.js'
+import type { ThreeBufferGeometry, ThreeDynamicBufferAttribute } from './three-surface.js'
 import type { RenderPresentationTexture } from './render-presentation-assets.js'
 import { Result } from 'effect'
-import type { ThreeBufferGeometry, ThreeDynamicBufferAttribute } from './three-surface.js'
 import { writeTriangleNormals } from './triangle-normal.js'
 
 type MutableTexture = RenderPresentationTexture & { needsUpdate: boolean; generateMipmaps: boolean; magFilter: number; minFilter: number; dispose: () => void }

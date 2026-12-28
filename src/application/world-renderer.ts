@@ -159,7 +159,6 @@ import {
   makeTranslucentChunkMaterial,
 } from './world-renderer-materials.js'
 import { CHUNK_HEIGHT } from '@nerima-games/mc-worldgen'
-import { triangleNormals } from './triangle-normal.js'
 import { CHUNK_SIZE } from '@nerima-games/mc-meshing'
 import { type EntityModelResolutionIssue } from '../domain/entity-model-catalog.js'
 import type { EntityTextureResolutionIssue } from '../domain/entity-model-textures.js'
@@ -167,6 +166,7 @@ import type { MirroredCameraState } from '../domain/camera-mirror.js'
 import type { PostProcessingStep } from '../domain/post-processing.js'
 import type { TileUvBounds } from '../domain/texture-atlas.js'
 import { makeThreeWeatherPrecipitation } from './three-weather-runtime.js'
+import { triangleNormals } from './triangle-normal.js'
 import { waterShaderSource } from '../domain/water-shader.js'
 // oxlint-disable-next-line sort-imports
 import { requiresForceSinglePass } from '../domain/material-policy.js'
@@ -1656,7 +1656,7 @@ const writeCubeFace = (
 ): void => {
   const normal = cubeFaceNormal(face)
   for (const cornerIndex of ENTITY_CUBE_FACE_CORNER_INDICES) {
-    writeCubeFaceVertex({ buffers, color, cornerIndex, face, faceIndex, faceUvs, normal, brightnessFactor })
+    writeCubeFaceVertex({ brightnessFactor, buffers, color, cornerIndex, face, faceIndex, faceUvs, normal })
   }
 }
 
@@ -1666,23 +1666,28 @@ const writeCubeFaceIndices = (faceIndex: number, indices: Uint32Array): void =>
       faceIndex * UNIT_CUBE_FACE_VERTEX_COUNT + cornerIndex
   })
 
+type EntityCubeGeometryBuffers = EntityCubeBuffers & Readonly<{ indices: Uint32Array }>
+
+const makeEntityCubeGeometryBuffers = (): EntityCubeGeometryBuffers => ({
+  colors: new Uint8Array(UNIT_CUBE_VERTEX_COUNT * COLOR_COMPONENTS),
+  indices: new Uint32Array(UNIT_CUBE_FACE_COUNT * UNIT_CUBE_FACE_TRIANGLE_INDEX_COUNT),
+  normals: new Float32Array(UNIT_CUBE_VERTEX_COUNT * POSITION_COMPONENTS),
+  positions: new Float32Array(UNIT_CUBE_VERTEX_COUNT * POSITION_COMPONENTS),
+  uvs: new Float32Array(UNIT_CUBE_VERTEX_COUNT * ENTITY_UV_COMPONENTS),
+})
+
 const unitCubeBuffers = (
   color: readonly [number, number, number],
   brightnessFactor: number,
   textureCoordinates: EntityVisualPlan['textureCoordinates'],
 ) => {
-  const positions = new Float32Array(UNIT_CUBE_VERTEX_COUNT * POSITION_COMPONENTS)
-  const colors = new Uint8Array(UNIT_CUBE_VERTEX_COUNT * COLOR_COMPONENTS)
-  const normals = new Float32Array(UNIT_CUBE_VERTEX_COUNT * POSITION_COMPONENTS)
-  const uvs = new Float32Array(UNIT_CUBE_VERTEX_COUNT * ENTITY_UV_COMPONENTS)
-  const indices = new Uint32Array(UNIT_CUBE_FACE_COUNT * UNIT_CUBE_FACE_TRIANGLE_INDEX_COUNT)
+  const buffers = makeEntityCubeGeometryBuffers()
   const faceUvs = entityFaceUvs(textureCoordinates)
-  const buffers = { colors, normals, positions, uvs }
   for (const [faceIndex, face] of CUBE_FACES.entries()) {
     writeCubeFace(faceIndex, face, color, brightnessFactor, faceUvs, buffers)
-    writeCubeFaceIndices(faceIndex, indices)
+    writeCubeFaceIndices(faceIndex, buffers.indices)
   }
-  return { colors, indices, normals, positions, uvs }
+  return buffers
 }
 
 const itemIconBuffers = (bounds: TileUvBounds) => ({
