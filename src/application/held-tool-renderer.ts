@@ -5,6 +5,7 @@ import {
 } from './render-presentation-surface.js'
 import type { ThreeBufferGeometry, ThreeDynamicBufferAttribute } from './three-surface.js'
 import type { RenderPresentationTexture } from './render-presentation-assets.js'
+import { writeTriangleNormals } from './triangle-normal.js'
 import { Result } from 'effect'
 
 type MutableTexture = RenderPresentationTexture & { needsUpdate: boolean; generateMipmaps: boolean; magFilter: number; minFilter: number; dispose: () => void }
@@ -104,6 +105,7 @@ const makePositions = <TTexture extends RenderPresentationTexture, TGeometry ext
 }> => {
   const positions = new Float32Array(length)
   const normals = new Float32Array(length)
+  writeTriangleNormals(positions, normals)
   const position = new surface.BufferAttribute(positions, makePresentationItemSize(THREE))
   const normal = new surface.BufferAttribute(normals, makePresentationItemSize(THREE))
   geometry.setAttribute('position', position)
@@ -156,22 +158,7 @@ const dimensionsFor = (frame: ToolFrame): Dimensions => {
 
 const writePositions = (resource: ItemResource, positions: Float32Array): void => {
   resource.positions.set(positions)
-  for (let offset = 0; offset + 8 < positions.length; offset += 9) {
-    const abx = (positions[offset + 3] ?? 0) - (positions[offset] ?? 0)
-    const aby = (positions[offset + 4] ?? 0) - (positions[offset + 1] ?? 0)
-    const abz = (positions[offset + 5] ?? 0) - (positions[offset + 2] ?? 0)
-    const acx = (positions[offset + 6] ?? 0) - (positions[offset] ?? 0)
-    const acy = (positions[offset + 7] ?? 0) - (positions[offset + 1] ?? 0)
-    const acz = (positions[offset + 8] ?? 0) - (positions[offset + 2] ?? 0)
-    const normalX = aby * acz - abz * acy
-    const normalY = abz * acx - abx * acz
-    const normalZ = abx * acy - aby * acx
-    const magnitude = Math.hypot(normalX, normalY, normalZ)
-    const normal = [normalX / magnitude, normalY / magnitude, normalZ / magnitude]
-    resource.normals.set(normal, offset)
-    resource.normals.set(normal, offset + 3)
-    resource.normals.set(normal, offset + 6)
-  }
+  writeTriangleNormals(positions, resource.normals)
   resource.position.needsUpdate = true
   resource.normal.needsUpdate = true
 }

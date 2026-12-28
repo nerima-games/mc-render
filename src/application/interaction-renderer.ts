@@ -43,6 +43,7 @@ import {
   setPresentationOpacity,
 } from './render-presentation-surface.js'
 import type { RenderPresentationTexture, RenderPresentationTextures } from './render-presentation-assets.js'
+import { triangleNormals } from './triangle-normal.js'
 import { Result, Schema } from 'effect'
 
 type Axis = 'x' | 'y' | 'z'
@@ -258,6 +259,7 @@ const selectionOffset = (coordinate: number, blockAxis: number): number => {
 
 type Face = Readonly<{
   axis: Axis
+  reverseWinding?: boolean
   sign: typeof FACE_SIGN[keyof typeof FACE_SIGN]
   u: Axis
   v: Axis
@@ -265,10 +267,10 @@ type Face = Readonly<{
 
 const FACES: ReadonlyArray<Face> = [
   { axis: 'x', sign: FACE_SIGN.negative, u: 'z', v: 'y' },
-  { axis: 'x', sign: FACE_SIGN.positive, u: 'z', v: 'y' },
+  { axis: 'x', reverseWinding: true, sign: FACE_SIGN.positive, u: 'z', v: 'y' },
   { axis: 'y', sign: FACE_SIGN.negative, u: 'x', v: 'z' },
-  { axis: 'y', sign: FACE_SIGN.positive, u: 'x', v: 'z' },
-  { axis: 'z', sign: FACE_SIGN.negative, u: 'x', v: 'y' },
+  { axis: 'y', reverseWinding: true, sign: FACE_SIGN.positive, u: 'x', v: 'z' },
+  { axis: 'z', reverseWinding: true, sign: FACE_SIGN.negative, u: 'x', v: 'y' },
   { axis: 'z', sign: FACE_SIGN.positive, u: 'x', v: 'y' },
 ]
 
@@ -361,28 +363,6 @@ const makeGeometry = <
   const geometry = new surface.BufferGeometry()
   geometry.setAttribute('position', new surface.BufferAttribute(positions, makePresentationItemSize(THREE)))
   return geometry
-}
-
-const triangleNormals = (positions: Float32Array): Float32Array => {
-  const normals = new Float32Array(positions.length)
-  for (let offset = 0; offset + 8 < positions.length; offset += 9) {
-    const abx = (positions[offset + 3] ?? 0) - (positions[offset] ?? 0)
-    const aby = (positions[offset + 4] ?? 0) - (positions[offset + 1] ?? 0)
-    const abz = (positions[offset + 5] ?? 0) - (positions[offset + 2] ?? 0)
-    const acx = (positions[offset + 6] ?? 0) - (positions[offset] ?? 0)
-    const acy = (positions[offset + 7] ?? 0) - (positions[offset + 1] ?? 0)
-    const acz = (positions[offset + 8] ?? 0) - (positions[offset + 2] ?? 0)
-    const normalX = aby * acz - abz * acy
-    const normalY = abz * acx - abx * acz
-    const normalZ = abx * acy - aby * acx
-    const magnitude = Math.hypot(normalX, normalY, normalZ)
-    if (magnitude === 0) { continue }
-    const normal = [normalX / magnitude, normalY / magnitude, normalZ / magnitude]
-    normals.set(normal, offset)
-    normals.set(normal, offset + 3)
-    normals.set(normal, offset + 6)
-  }
-  return normals
 }
 
 const makeTriangleMeshGeometry = <
@@ -482,21 +462,19 @@ const crackLinePositions = (target: InteractionTarget, stage: number): Float32Ar
 
 type QuadCorners = readonly [InteractionVector3, InteractionVector3, InteractionVector3, InteractionVector3]
 
-const faceCorners = (box: InteractionBox, position: InteractionVector3, face: Face): QuadCorners => [
-  pointOnFace({ box, face, position, u: UNIT_MIN, v: UNIT_MIN }),
-  pointOnFace({ box, face, position, u: UNIT_MAX, v: UNIT_MIN }),
-  pointOnFace({ box, face, position, u: UNIT_MAX, v: UNIT_MAX }),
-  pointOnFace({ box, face, position, u: UNIT_MIN, v: UNIT_MAX }),
-]
+const faceCorners = (box: InteractionBox, position: InteractionVector3, face: Face): QuadCorners => {
+  const lowerLeft = pointOnFace({ box, face, position, u: UNIT_MIN, v: UNIT_MIN })
+  const lowerRight = pointOnFace({ box, face, position, u: UNIT_MAX, v: UNIT_MIN })
+  const upperRight = pointOnFace({ box, face, position, u: UNIT_MAX, v: UNIT_MAX })
+  const upperLeft = pointOnFace({ box, face, position, u: UNIT_MIN, v: UNIT_MAX })
+  return face.reverseWinding
+    ? [lowerLeft, upperLeft, upperRight, lowerRight]
+    : [lowerLeft, lowerRight, upperRight, upperLeft]
+}
 
-const faceUvs = (): Float32Array => new Float32Array([
-  UNIT_MIN, UNIT_MIN,
-  UNIT_MAX, UNIT_MIN,
-  UNIT_MAX, UNIT_MAX,
-  UNIT_MIN, UNIT_MIN,
-  UNIT_MAX, UNIT_MAX,
-  UNIT_MIN, UNIT_MAX,
-])
+const faceUvs = (reverseWinding = false): Float32Array => reverseWinding
+  ? new Float32Array([UNIT_MIN, UNIT_MIN, UNIT_MIN, UNIT_MAX, UNIT_MAX, UNIT_MAX, UNIT_MIN, UNIT_MIN, UNIT_MAX, UNIT_MAX, UNIT_MAX, UNIT_MIN])
+  : new Float32Array([UNIT_MIN, UNIT_MIN, UNIT_MAX, UNIT_MIN, UNIT_MAX, UNIT_MAX, UNIT_MIN, UNIT_MIN, UNIT_MAX, UNIT_MAX, UNIT_MIN, UNIT_MAX])
 
 type UvBounds = Readonly<{ u0: number; v0: number; u1: number; v1: number }>
 type CubeFaceUvBounds = readonly [UvBounds, UvBounds, UvBounds, UvBounds, UvBounds, UvBounds]
@@ -599,10 +577,10 @@ const makeQuadMesh = <
   TPointsMaterial extends PresentationMaterial,
 >(
   surface: Surface<TTexture, TGeometry, TBasicMaterial, TLineMaterial, TPointsMaterial>,
-  { positions, texture, opacity }: Readonly<{ positions: Float32Array; texture: TTexture; opacity: number }>,
+  { positions, texture, opacity, reverseWinding = false }: Readonly<{ positions: Float32Array; texture: TTexture; opacity: number; reverseWinding?: boolean }>,
 ): DrawnObject<TGeometry, TBasicMaterial> => {
   const geometry = makeTriangleMeshGeometry(surface, positions)
-  geometry.setAttribute('uv', new surface.BufferAttribute(faceUvs(), makePresentationItemSize(TWO)))
+  geometry.setAttribute('uv', new surface.BufferAttribute(faceUvs(reverseWinding), makePresentationItemSize(TWO)))
   const material = new surface.MeshBasicMaterial({
     color: makePresentationColor(CRACK_COLOR),
     depthTest: true,
@@ -765,6 +743,7 @@ const drawTexturedCracks = <
   const meshes = target.shape.boxes.flatMap((box) => FACES.map((face) => makeQuadMesh(context.surface, {
     opacity,
     positions: quadPositions(faceCorners(box, target.position, face)),
+    reverseWinding: face.reverseWinding,
     texture,
   })))
   meshes.forEach((mesh) => {

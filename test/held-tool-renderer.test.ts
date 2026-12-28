@@ -2,6 +2,7 @@ import { describe, expect, it } from '@effect/vitest'
 import { Result } from 'effect'
 import * as THREE from 'three'
 import { createHeldToolRenderer } from '../src/application/held-tool-renderer'
+import { triangleSoupHasNormalsFacing } from './support/triangle-geometry'
 
 const surface = { ...THREE, BufferGeometry: class extends THREE.BufferGeometry<THREE.NormalBufferAttributes> {} }
 const frame = { aspect: 1, effectiveFov: 75, spinRadians: 0 }
@@ -19,40 +20,17 @@ const inside = (vertices: Float32Array, x: number, y: number): boolean => {
   return false
 }
 
-const normalsMatchTriangles = (positions: ArrayLike<number>, normals: ArrayLike<number>): boolean => {
-  if (positions.length !== normals.length || positions.length % 9 !== 0) { return false }
-  for (let offset = 0; offset < positions.length; offset += 9) {
-    const abx = (positions[offset + 3] ?? 0) - (positions[offset] ?? 0)
-    const aby = (positions[offset + 4] ?? 0) - (positions[offset + 1] ?? 0)
-    const abz = (positions[offset + 5] ?? 0) - (positions[offset + 2] ?? 0)
-    const acx = (positions[offset + 6] ?? 0) - (positions[offset] ?? 0)
-    const acy = (positions[offset + 7] ?? 0) - (positions[offset + 1] ?? 0)
-    const acz = (positions[offset + 8] ?? 0) - (positions[offset + 2] ?? 0)
-    const nx = aby * acz - abz * acy
-    const ny = abz * acx - abx * acz
-    const nz = abx * acy - aby * acx
-    const magnitude = Math.hypot(nx, ny, nz)
-    if (magnitude === 0) { return false }
-    for (let vertex = 0; vertex < 3; vertex += 1) {
-      const normalOffset = offset + vertex * 3
-      const dot = nx * (normals[normalOffset] ?? 0) + ny * (normals[normalOffset + 1] ?? 0) + nz * (normals[normalOffset + 2] ?? 0)
-      if (Math.abs(dot / magnitude - 1) > 1e-6) { return false }
-    }
-  }
-  return true
-}
-
 describe('held tool renderer', () => {
   it('provides a face normal for every held item and aperture mask triangle', () => {
     const renderer = createHeldToolRenderer(surface)
-    expect(Result.isSuccess(renderer.update({ ...frame, aspect: 16 / 9, view: { kind: 'spyglass', active: true } }))).toBe(true)
+    expect(Result.isSuccess(renderer.update({ ...frame, aspect: 1, view: { kind: 'spyglass', active: true } }))).toBe(true)
     const group = renderer.object as THREE.Group
     for (const child of group.children) {
       const geometry = (child as THREE.Mesh<THREE.BufferGeometry>).geometry
       const position = geometry.getAttribute('position')
       const normal = geometry.getAttribute('normal')
       expect(normal?.itemSize).toBe(3)
-      expect(normalsMatchTriangles(position.array, normal?.array ?? new Float32Array())).toBe(true)
+      expect(triangleSoupHasNormalsFacing(position.array, normal?.array, { kind: 'camera' })).toBe(true)
     }
     renderer.dispose()
   })

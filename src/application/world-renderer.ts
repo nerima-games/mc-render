@@ -145,6 +145,7 @@ import {
   type ThreeVector3,
   type ThreeWebGLRenderer,
 } from './three-surface.js'
+import { triangleNormals } from './triangle-normal.js'
 import { WATER_MATERIAL_SPEC, WATER_WRITES_DEPTH } from '../domain/water-surface.js'
 import { type WeatherFrameOptions, decodeWeatherFrameOptions } from '../domain/weather-rendering.js'
 import { type WeatherRenderer, makeWeatherRenderer } from './weather-renderer.js'
@@ -1610,13 +1611,8 @@ const writeCubeFace = (
   const first = CUBE_CORNERS[face[CUBE_FACE_CORNER_0]]
   const second = CUBE_CORNERS[face[CUBE_FACE_CORNER_1]]
   const third = CUBE_CORNERS[face[CUBE_FACE_CORNER_2]]
-  const abx = second[0] - first[0]; const aby = second[1] - first[1]; const abz = second[2] - first[2]
-  const acx = third[0] - first[0]; const acy = third[1] - first[1]; const acz = third[2] - first[2]
-  const normalX = aby * acz - abz * acy
-  const normalY = abz * acx - abx * acz
-  const normalZ = abx * acy - aby * acx
-  const normalLength = Math.hypot(normalX, normalY, normalZ)
-  const normal = [normalX / normalLength, normalY / normalLength, normalZ / normalLength]
+  const faceNormals = triangleNormals(new Float32Array([...first, ...second, ...third]))
+  const normal = faceNormals.subarray(ZERO, POSITION_COMPONENTS)
   for (const cornerIndex of ENTITY_CUBE_FACE_CORNER_INDICES) {
     const cubeCornerIndex = face[cornerIndex]
     const vertexIndex = faceIndex * UNIT_CUBE_FACE_VERTEX_COUNT + cornerIndex

@@ -1,6 +1,7 @@
 import { describe, expect, it } from '@effect/vitest'
 import * as FastCheck from 'fast-check'
 import { Effect, Result, Schema } from 'effect'
+import { Vector3 } from 'three'
 import {
   HeldItemDescriptorSchema,
   InteractionFrameInputSchema,
@@ -10,7 +11,12 @@ import {
   createInteractionRenderer,
   type TemporaryNonBlockCategory,
 } from '../src/application/interaction-renderer'
+import { faceUvsMatchPositionCoordinates, triangleSoupHasNormalsFacing } from './support/triangle-geometry'
 import { InteractionVisualInputErrorSchema } from '../src/domain/interaction-visuals'
+
+const POSITION_X_AXIS = 0
+const POSITION_Y_AXIS = 1
+const POSITION_Z_AXIS = 2
 import type {
   PresentationBasicMaterial,
   PresentationBasicMaterialOptions,
@@ -258,29 +264,6 @@ const GRASS_BLOCK_TOP_FACE_UVS = [
   0.3232421875, 0.9892578125,
 ] as const
 
-const normalsMatchTriangles = (positions: ArrayLike<number> | undefined, normals: ArrayLike<number> | undefined): boolean => {
-  if (positions === undefined || normals === undefined || positions.length !== normals.length || positions.length % 9 !== 0) { return false }
-  for (let offset = 0; offset < positions.length; offset += 9) {
-    const abx = (positions[offset + 3] ?? 0) - (positions[offset] ?? 0)
-    const aby = (positions[offset + 4] ?? 0) - (positions[offset + 1] ?? 0)
-    const abz = (positions[offset + 5] ?? 0) - (positions[offset + 2] ?? 0)
-    const acx = (positions[offset + 6] ?? 0) - (positions[offset] ?? 0)
-    const acy = (positions[offset + 7] ?? 0) - (positions[offset + 1] ?? 0)
-    const acz = (positions[offset + 8] ?? 0) - (positions[offset + 2] ?? 0)
-    const nx = aby * acz - abz * acy
-    const ny = abz * acx - abx * acz
-    const nz = abx * acy - aby * acx
-    const magnitude = Math.hypot(nx, ny, nz)
-    if (magnitude === 0) { return false }
-    for (let vertex = 0; vertex < 3; vertex += 1) {
-      const normalOffset = offset + vertex * 3
-      const dot = nx * (normals[normalOffset] ?? 0) + ny * (normals[normalOffset + 1] ?? 0) + nz * (normals[normalOffset + 2] ?? 0)
-      if (Math.abs(dot / magnitude - 1) > 1e-6) { return false }
-    }
-  }
-  return true
-}
-
 const fakeObject = (object: PresentationObject3D | undefined): FakeObject => {
   if (object instanceof FakeObject) {
     return object
@@ -408,13 +391,44 @@ describe('interaction renderer', () => {
       expect(worldChildren[7]?.geometry.attributes.get('position')?.count).toBe(60)
       expect(arm.material.map).toBe(armTexture)
       expect(arm.geometry.attributes.get('uv')?.count).toBe(36)
+      expect(triangleSoupHasNormalsFacing(
+        arm.geometry.attributes.get('position')?.array,
+        arm.geometry.attributes.get('normal')?.array,
+        { kind: 'outward', center: new Vector3() },
+      )).toBe(true)
+      expect(camera.children.slice(1).every((child) => {
+        const mesh = fakeMesh(child)
+        return triangleSoupHasNormalsFacing(
+          mesh.geometry.attributes.get('position')?.array,
+          mesh.geometry.attributes.get('normal')?.array,
+          { kind: 'camera' },
+        )
+      })).toBe(true)
+      expect(worldChildren.slice(1, 7).every((mesh) => triangleSoupHasNormalsFacing(
+        mesh.geometry.attributes.get('position')?.array,
+        mesh.geometry.attributes.get('normal')?.array,
+        { kind: 'outward', center: new Vector3(0.5, 0.5, 0.5) },
+      ))).toBe(true)
+      const crackAxes = [
+        [POSITION_Z_AXIS, POSITION_Y_AXIS], [POSITION_Z_AXIS, POSITION_Y_AXIS],
+        [POSITION_X_AXIS, POSITION_Z_AXIS], [POSITION_X_AXIS, POSITION_Z_AXIS],
+        [POSITION_X_AXIS, POSITION_Y_AXIS], [POSITION_X_AXIS, POSITION_Y_AXIS],
+      ] as const
+      expect(worldChildren.slice(1, 7).every((mesh, faceIndex) => faceUvsMatchPositionCoordinates(
+        mesh.geometry.attributes.get('position')?.array,
+        mesh.geometry.attributes.get('uv')?.array,
+        crackAxes[faceIndex]?.[0] ?? POSITION_X_AXIS,
+        crackAxes[faceIndex]?.[1] ?? POSITION_Y_AXIS,
+      ))).toBe(true)
       expect(heldItem.material.map).toBe(atlasTexture)
       const itemUvs = heldItem.geometry.attributes.get('uv')
       const itemPositions = heldItem.geometry.attributes.get('position')
       const itemNormals = heldItem.geometry.attributes.get('normal')
       expect(itemUvs?.count).toBe(36)
       expect(itemNormals?.itemSize).toBe(3)
-      expect(normalsMatchTriangles(itemPositions?.array, itemNormals?.array)).toBe(true)
+      expect(triangleSoupHasNormalsFacing(itemPositions?.array, itemNormals?.array, {
+        kind: 'outward', center: new Vector3(0.5, 0.5, 0.5),
+      })).toBe(true)
       const faceUvs = Array.from({ length: 6 }, (_unused, faceIndex) =>
         Array.from(itemUvs?.array.slice(faceIndex * 12, (faceIndex + 1) * 12) ?? []),
       )

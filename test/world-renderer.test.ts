@@ -18,6 +18,7 @@ import { Effect, Result, Schema } from 'effect'
 import * as FastCheck from 'fast-check'
 import { vi } from 'vitest'
 import * as entityVisualPlanner from '../src/application/entity-visual-plan'
+import { indexedTrianglesHaveOutwardNormals } from './support/triangle-geometry'
 import { EntityRenderFrameInputSchema } from '../src/index'
 import { ENTITY_MODEL_CATALOG } from '../src/domain/entity-model-catalog'
 import { ENTITY_MODEL_TEXTURE_ATLAS } from '../src/domain/entity-model-textures.js'
@@ -1094,36 +1095,13 @@ describe('entity meshes in the scene', () => {
         Array.from({ length: ENTITY_CUBE_FACE_COUNT }, () => faceUvs).flat(),
       )
       expect(indexAttribute?.array).toHaveLength(ENTITY_CUBE_FACE_COUNT * 6)
-      let outwardTriangles = 0
-      let alignedTriangleVertices = 0
-      if (positionAttribute !== undefined && indexAttribute !== undefined) {
-        for (let offset = 0; offset < indexAttribute.array.length; offset += 3) {
-          const [aIndex, bIndex, cIndex] = indexAttribute.array.slice(offset, offset + 3)
-          if (aIndex === undefined || bIndex === undefined || cIndex === undefined) { continue }
-          const component = (vertex: number, axis: number): number => positionAttribute.array[vertex * 3 + axis] ?? 0
-          const ax = component(aIndex, 0); const ay = component(aIndex, 1); const az = component(aIndex, 2)
-          const abx = component(bIndex, 0) - ax; const aby = component(bIndex, 1) - ay; const abz = component(bIndex, 2) - az
-          const acx = component(cIndex, 0) - ax; const acy = component(cIndex, 1) - ay; const acz = component(cIndex, 2) - az
-          const nx = aby * acz - abz * acy; const ny = abz * acx - abx * acz; const nz = abx * acy - aby * acx
-          const centerX = (ax + component(bIndex, 0) + component(cIndex, 0)) / 3
-          const centerY = (ay + component(bIndex, 1) + component(cIndex, 1)) / 3
-          const centerZ = (az + component(bIndex, 2) + component(cIndex, 2)) / 3
-          if (nx * centerX + ny * centerY + nz * centerZ > 0) { outwardTriangles += 1 }
-          const normalMagnitude = Math.hypot(nx, ny, nz)
-          if (normalAttribute !== undefined && normalMagnitude > 0) {
-            for (const vertexIndex of [aIndex, bIndex, cIndex]) {
-              const normalOffset = vertexIndex * 3
-              const dot = nx * (normalAttribute.array[normalOffset] ?? 0) +
-                ny * (normalAttribute.array[normalOffset + 1] ?? 0) + nz * (normalAttribute.array[normalOffset + 2] ?? 0)
-              if (Math.abs(dot / normalMagnitude - 1) < 1e-6) { alignedTriangleVertices += 1 }
-            }
-          }
-        }
-      }
-      expect(outwardTriangles).toBe(ENTITY_CUBE_FACE_COUNT * 2)
+      expect(indexedTrianglesHaveOutwardNormals(
+        positionAttribute?.array,
+        indexAttribute?.array,
+        normalAttribute?.array,
+      )).toBe(true)
       expect(normalAttribute?.itemSize).toBe(3)
       expect(normalAttribute?.array).toHaveLength(ENTITY_CUBE_FACE_COUNT * 4 * 3)
-      expect(alignedTriangleVertices).toBe(ENTITY_CUBE_FACE_COUNT * 2 * 3)
       yield* renderer.dispose
     }),
   )
