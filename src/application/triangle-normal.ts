@@ -9,10 +9,13 @@ const ZERO_NORMAL = [ZERO, ZERO, ZERO] as const
 
 type Vector = readonly [number, number, number]
 
+const readPosition = (positions: Float32Array, index: number): number =>
+  positions.subarray(index, index + ONE).reduce((_previous, value) => value, ZERO)
+
 const edgeFrom = (positions: Float32Array, offset: number, vertexOffset: number): Vector => [
-  positions[offset + vertexOffset]! - positions[offset]!,
-  positions[offset + vertexOffset + ONE]! - positions[offset + ONE]!,
-  positions[offset + vertexOffset + TWO]! - positions[offset + TWO]!,
+  readPosition(positions, offset + vertexOffset) - readPosition(positions, offset),
+  readPosition(positions, offset + vertexOffset + ONE) - readPosition(positions, offset + ONE),
+  readPosition(positions, offset + vertexOffset + TWO) - readPosition(positions, offset + TWO),
 ]
 
 const cross = ([abx, aby, abz]: Vector, [acx, acy, acz]: Vector): Vector => [
