@@ -39,6 +39,92 @@ const world = () => {
 const info = (mesh: { readonly info?: unknown } | undefined) => mesh?.info
 
 describe('partial re-meshing through the chunk store mesher', () => {
+  it.effect('handles absent, uncached, coarse, repeated, and cancelled worker preparations', () =>
+    Effect.gen(function* () {
+      const { resident } = world()
+      const layers = { crossPlants: [], fluids: [], opaque: [], specialBlocks: [], transparentSolid: [], water: [] }
+      const workerPool: Pick<WorkerPool<ChunkMeshingWorkerPayload, ChunkMeshingWorkerResult>, 'cancel' | 'concurrency' | 'submit'> = {
+        cancel: () => Effect.succeed(0),
+        concurrency: Schema.decodeUnknownSync(WorkerCountSchema)(1),
+        submit: () => Effect.succeed({ _tag: 'completed', result: { _tag: 'meshed', layers } }),
+      }
+      const missing = makeChunkStoreMesher(
+        { neighbours: () => Effect.succeed({}), peek: () => Effect.succeed(undefined) },
+        KERNEL_MESH_CONFIG,
+        { partialRemesh: true, workerPool },
+      )
+      expect(yield* missing.workerPipeline!.partial(ORIGIN)).toStrictEqual({ _tag: 'absent' })
+      expect(yield* missing.workerPipeline!.full(ORIGIN)).toStrictEqual({ _tag: 'absent' })
+
+      let camera = FAR
+      const mesher = makeChunkStoreMesher(
+        { neighbours: () => Effect.succeed({}), peek: () => Effect.succeed(resident) },
+        KERNEL_MESH_CONFIG,
+        { cameraChunk: () => camera, partialRemesh: true, renderDistance: RenderDistanceChunks(8), workerPool },
+      )
+      expect(yield* mesher.workerPipeline!.partial(ORIGIN)).toStrictEqual({ _tag: 'full' })
+      camera = ORIGIN
+      expect(yield* mesher.workerPipeline!.partial(ORIGIN)).toStrictEqual({ _tag: 'full' })
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        const prepared = yield* mesher.workerPipeline!.full(ORIGIN)
+        expect(prepared._tag).toBe('prepared')
+        if (prepared._tag === 'prepared') { prepared.value.commit() }
+      }
+
+      const cancelled = makeChunkStoreMesher(
+        { neighbours: () => Effect.succeed({}), peek: () => Effect.succeed(resident) },
+        KERNEL_MESH_CONFIG,
+        { workerPool: { ...workerPool, submit: () => Effect.succeed({ _tag: 'cancelled' }) } },
+      )
+      expect(yield* cancelled.workerPipeline!.full(ORIGIN)).toStrictEqual({ _tag: 'cancelled' })
+    }),
+  )
+
+  it.effect('applies a partial edit while all worker slots are occupied', () =>
+    Effect.gen(function* () {
+      const { place, resident } = world()
+      const layers = { crossPlants: [], fluids: [], opaque: [], specialBlocks: [], transparentSolid: [], water: [] }
+      const submitted: Array<string> = []
+      const finishes: Array<() => void> = []
+      const workerPool: Pick<WorkerPool<ChunkMeshingWorkerPayload, ChunkMeshingWorkerResult>, 'cancel' | 'concurrency' | 'submit'> = {
+        cancel: () => Effect.succeed(0),
+        concurrency: Schema.decodeUnknownSync(WorkerCountSchema)(1),
+        submit: (key) => {
+          submitted.push(key)
+          if (key === '0,0') { return Effect.succeed({ _tag: 'completed', result: { _tag: 'meshed', layers } }) }
+          return Effect.promise(() => new Promise((resolve) => {
+            finishes.push(() => resolve({ _tag: 'completed', result: { _tag: 'meshed', layers } }))
+          }))
+        },
+      }
+      let batch: Readonly<{ changed: ReadonlyArray<ChunkCoord>; removed: ReadonlyArray<ChunkCoord> }> = { changed: [ORIGIN], removed: [] }
+      const store: RendererChunkStore = {
+        getLight: () => Effect.succeed({ _tag: 'Light', block: 15, sky: 15 }),
+        neighbours: () => Effect.succeed({}),
+        peek: (coord) => Effect.succeed({ ...resident, coord }),
+        subscribeDirty: Effect.succeed({
+          drain: Effect.sync(() => { const next = batch; batch = { changed: [], removed: [] }; return next }),
+          unsubscribe: Effect.void,
+        }),
+      }
+      const renderer = yield* makeWorldRenderer(makeFakeThree(), FAKE_CANVAS, { height: 360, width: 640 })
+      const attachment = yield* attachChunkStoreRenderer(renderer, store, { partialRemesh: true, workerPool })
+      for (let frame = 0; frame < 20 && (yield* attachment.chunkStatistics(ORIGIN)) === undefined; frame += 1) { yield* attachment.update }
+      expect((yield* attachment.chunkStatistics(ORIGIN))?.remesh.kind).toBe('full')
+      batch = { changed: [chunkCoord(1, 0), chunkCoord(2, 0)], removed: [] }
+      yield* attachment.update
+      for (let turn = 0; turn < 20; turn += 1) { yield* Effect.yieldNow }
+      expect(submitted).toHaveLength(3)
+      place(8, 20, 8)
+      batch = { changed: [ORIGIN], removed: [] }
+      yield* attachment.update
+      expect((yield* attachment.chunkStatistics(ORIGIN))?.remesh.kind).toBe('partial')
+      expect(submitted).toHaveLength(3)
+      yield* attachment.detach
+      finishes.forEach((finish) => finish())
+      yield* renderer.dispose
+    }),
+  )
   it.effect('re-meshes only the edited box, until the chunk is cancelled', () =>
     Effect.gen(function* () {
       const { place, resident } = world()
@@ -116,6 +202,7 @@ describe('partial re-meshing through the chunk store mesher', () => {
       expect(yield* attachment.chunkStatistics(ORIGIN)).toBeUndefined()
 
       yield* attachment.update
+      for (let frame = 0; frame < 20 && (yield* attachment.chunkStatistics(ORIGIN)) === undefined; frame += 1) { yield* attachment.update }
       expect((yield* attachment.chunkStatistics(ORIGIN))?.remesh).toStrictEqual({ kind: 'full' })
 
       place(8, 20, 8)
