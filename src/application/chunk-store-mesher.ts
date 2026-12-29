@@ -1,11 +1,11 @@
 import {
   AIR,
   CHUNK_SIZE,
+  type ChunkNeighbours as MeshingChunkNeighbours,
   type ChunkView,
   type LodLevel,
   type MeshConfig,
   type MeshLayers,
-  type ChunkNeighbours as MeshingChunkNeighbours,
   meshChunk,
 } from '@nerima-games/mc-meshing'
 import {
@@ -356,6 +356,14 @@ const readWorldgenMeshingInput = ({
     return { chunk, neighbours: yield* store.neighbours(coord) }
   })
 
+const blockShapesFor = (input: MeshingChunkInput, blockShapeKinds: ReadonlyMap<BlockId, BlockShapeKind>): ReturnType<typeof meshBlockShapes> => {
+  if (blockShapeKinds.size === NO_BLOCK_SHAPE_KINDS ||
+      (!blockShapeKinds.has(AIR) && input.chunk.blocks.every((block) => block === AIR))) {
+    return []
+  }
+  return meshBlockShapes(input.chunk, input.neighbours, blockShapeKinds)
+}
+
 const assembleWorldgenMesh = (
   input: MeshingChunkInput,
   config: RenderMeshConfig,
@@ -372,12 +380,7 @@ const assembleWorldgenMesh = (
     const quads = [...layers.opaque, ...layers.water, ...layers.transparentSolid].filter(
       (quad) => !blockShapeKinds.has(quad.blockId),
     )
-    const noBlockShapes = blockShapeKinds.size === NO_BLOCK_SHAPE_KINDS ||
-      (!blockShapeKinds.has(AIR) && input.chunk.blocks.every((block) => block === AIR))
-    let blockShapes: ReturnType<typeof meshBlockShapes> = []
-    if (!noBlockShapes) {
-      blockShapes = meshBlockShapes(input.chunk, input.neighbours, blockShapeKinds)
-    }
+    const blockShapes = blockShapesFor(input, blockShapeKinds)
     return Object.assign(quads, {
       blockShapes,
       crossPlants: layers.crossPlants,
