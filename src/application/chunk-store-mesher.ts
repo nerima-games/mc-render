@@ -1,4 +1,14 @@
 import {
+  AIR,
+  CHUNK_SIZE,
+  type ChunkView,
+  type LodLevel,
+  type MeshConfig,
+  type MeshLayers,
+  type ChunkNeighbours as MeshingChunkNeighbours,
+  meshChunk,
+} from '@nerima-games/mc-meshing'
+import {
   BLOCK_IDS,
   BLOCK_TYPES,
   BlockAxis,
@@ -22,16 +32,6 @@ import {
   type ReadonlyChunk,
   type ChunkNeighbours as WorldgenChunkNeighbours,
 } from '@nerima-games/mc-worldgen'
-import {
-  AIR,
-  CHUNK_SIZE,
-  type ChunkNeighbours as MeshingChunkNeighbours,
-  type ChunkView,
-  type LodLevel,
-  type MeshConfig,
-  type MeshLayers,
-  meshChunk,
-} from '@nerima-games/mc-meshing'
 import {
   type ChunkMesh,
   type ChunkMesher,
