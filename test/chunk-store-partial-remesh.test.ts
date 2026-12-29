@@ -39,6 +39,47 @@ const world = () => {
 const info = (mesh: { readonly info?: unknown } | undefined) => mesh?.info
 
 describe('partial re-meshing through the chunk store mesher', () => {
+  it.effect('handles absent, uncached, coarse, repeated, and cancelled worker preparations', () =>
+    Effect.gen(function* () {
+      const { resident } = world()
+      const layers = { crossPlants: [], fluids: [], opaque: [], specialBlocks: [], transparentSolid: [], water: [] }
+      const workerPool: Pick<WorkerPool<ChunkMeshingWorkerPayload, ChunkMeshingWorkerResult>, 'cancel' | 'concurrency' | 'submit'> = {
+        cancel: () => Effect.succeed(0),
+        concurrency: Schema.decodeUnknownSync(WorkerCountSchema)(1),
+        submit: () => Effect.succeed({ _tag: 'completed', result: { _tag: 'meshed', layers } }),
+      }
+      const missing = makeChunkStoreMesher(
+        { neighbours: () => Effect.succeed({}), peek: () => Effect.succeed(undefined) },
+        KERNEL_MESH_CONFIG,
+        { partialRemesh: true, workerPool },
+      )
+      expect(yield* missing.workerPipeline!.partial(ORIGIN)).toStrictEqual({ _tag: 'absent' })
+      expect(yield* missing.workerPipeline!.full(ORIGIN)).toStrictEqual({ _tag: 'absent' })
+
+      let camera = FAR
+      const mesher = makeChunkStoreMesher(
+        { neighbours: () => Effect.succeed({}), peek: () => Effect.succeed(resident) },
+        KERNEL_MESH_CONFIG,
+        { cameraChunk: () => camera, partialRemesh: true, renderDistance: RenderDistanceChunks(8), workerPool },
+      )
+      expect(yield* mesher.workerPipeline!.partial(ORIGIN)).toStrictEqual({ _tag: 'full' })
+      camera = ORIGIN
+      expect(yield* mesher.workerPipeline!.partial(ORIGIN)).toStrictEqual({ _tag: 'full' })
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        const prepared = yield* mesher.workerPipeline!.full(ORIGIN)
+        expect(prepared._tag).toBe('prepared')
+        if (prepared._tag === 'prepared') { prepared.value.commit() }
+      }
+
+      const cancelled = makeChunkStoreMesher(
+        { neighbours: () => Effect.succeed({}), peek: () => Effect.succeed(resident) },
+        KERNEL_MESH_CONFIG,
+        { workerPool: { ...workerPool, submit: () => Effect.succeed({ _tag: 'cancelled' }) } },
+      )
+      expect(yield* cancelled.workerPipeline!.full(ORIGIN)).toStrictEqual({ _tag: 'cancelled' })
+    }),
+  )
+
   it.effect('applies a partial edit while all worker slots are occupied', () =>
     Effect.gen(function* () {
       const { place, resident } = world()

@@ -331,7 +331,7 @@ const buildChunkLayerGeometryBuffersWithLookup = ({
 export type SyncReport = {
   /** Chunks re-meshed and put in the scene. */
   readonly meshed: number
-  /** Chunks the mesher deferred by returning `undefined`. */
+  /** Deferred chunks: queued or in-flight worker jobs, or synchronous mesher results of `undefined`. */
   readonly deferred: number
   /** Chunks taken out of the scene. */
   readonly removed: number

@@ -16,7 +16,7 @@ import { describe, expect, it } from '@effect/vitest'
 import { Effect, Fiber, Option, Ref, Result, Schema } from 'effect'
 import * as FastCheck from 'fast-check'
 import { BLOCK_IDS, BlockAxis, LocalAxis, blockIdOf } from '@nerima-games/mc-kernel'
-import type { Chunk } from '@nerima-games/mc-worldgen'
+import { LightQueueUnderflowError, type Chunk } from '@nerima-games/mc-worldgen'
 import { emptyBlocks, setBlockAt } from '@nerima-games/mc-worldgen/testing'
 import {
   makeWorldRenderer,
@@ -678,6 +678,81 @@ describe('syncWorld', () => {
 })
 
 describe('attachWorldRenderer', () => {
+  it.effect('records partial, full, and geometry failures while leaving absent work uncommitted', () =>
+    Effect.gen(function* () {
+      const renderer = yield* makeWorldRenderer(makeFakeThree(), FAKE_CANVAS, VIEWPORT)
+      const chunks = Array.from({ length: 4 }, (_, index) => chunkCoord(index, 0))
+      const source = yield* scriptedSource([{ changed: chunks, removed: [] }])
+      const partialError = new LightQueueUnderflowError({ index: 1 })
+      const fullError = new LightQueueUnderflowError({ index: 2 })
+      const geometryError = new LightQueueUnderflowError({ index: 3 })
+      let commits = 0
+      const mesher: ChunkMesher = Object.assign(() => Effect.succeed([quad()]), {
+        concurrency: workerCount(1),
+        workerPipeline: {
+          partial: (chunk: ChunkRef) => chunk.cx === 0 ? Effect.fail(partialError) : Effect.succeed({ _tag: 'full' as const }),
+          full: (chunk: ChunkRef) => {
+            if (chunk.cx === 1) { return Effect.fail(fullError) }
+            if (chunk.cx === 2) { return Effect.succeed({ _tag: 'absent' as const }) }
+            return Effect.succeed({ _tag: 'prepared' as const, value: { mesh: [quad()], commit: () => { commits += 1 } } })
+          },
+        },
+      })
+      const store = { subscribeDirty: Effect.succeed({ ...source, unsubscribe: Effect.void }) }
+      const attachment = yield* attachWorldRenderer(renderer, store, mesher, {
+        colorForChunk: () => Effect.fail(geometryError),
+      })
+      for (let frame = 0; frame < 20; frame += 1) {
+        yield* attachment.update
+      }
+      const faults = yield* attachment.drainFaults
+      expect(faults).toEqual(expect.arrayContaining([
+        { _tag: 'ChunkRenderFault', chunk: chunks[0], error: partialError, occurrences: 1 },
+        { _tag: 'ChunkRenderFault', chunk: chunks[1], error: fullError, occurrences: 1 },
+        { _tag: 'ChunkRenderFault', chunk: chunks[3], error: geometryError, occurrences: 1 },
+      ]))
+      expect(faults).toHaveLength(3)
+      expect(commits).toBe(0)
+      expect(yield* renderer.chunkKeys).toStrictEqual([])
+      yield* attachment.detach
+      yield* renderer.dispose
+    }),
+  )
+
+  it.effect('ignores a completed job while detach waits for cancellation', () =>
+    Effect.gen(function* () {
+      const renderer = yield* makeWorldRenderer(makeFakeThree(), FAKE_CANVAS, VIEWPORT)
+      const source = yield* scriptedSource([{ changed: [chunkCoord(0, 0)], removed: [] }])
+      const pending: { finish?: () => void; finishCancel?: () => void } = {}
+      let commits = 0
+      const mesher: ChunkMesher = Object.assign(() => Effect.succeed([quad()]), {
+        cancel: () => Effect.promise(() => new Promise<void>((resolve) => { pending.finishCancel = resolve })),
+        concurrency: workerCount(1),
+        workerPipeline: {
+          partial: () => Effect.succeed({ _tag: 'full' as const }),
+          full: () => Effect.promise(() => new Promise<WorkerPreparation>((resolve) => {
+            pending.finish = () => resolve({ _tag: 'prepared', value: { mesh: [quad()], commit: () => { commits += 1 } } })
+          })),
+        },
+      })
+      const store = { subscribeDirty: Effect.succeed({ ...source, unsubscribe: Effect.void }) }
+      const attachment = yield* attachWorldRenderer(renderer, store, mesher)
+      yield* attachment.update
+      for (let turn = 0; turn < 20 && pending.finish === undefined; turn += 1) { yield* Effect.yieldNow }
+      expect(pending.finish).toBeDefined()
+      const detaching = yield* Effect.forkChild(attachment.detach)
+      for (let turn = 0; turn < 20 && pending.finishCancel === undefined; turn += 1) { yield* Effect.yieldNow }
+      expect(pending.finishCancel).toBeDefined()
+      pending.finish?.()
+      for (let turn = 0; turn < 20; turn += 1) { yield* Effect.yieldNow }
+      pending.finishCancel?.()
+      yield* Fiber.join(detaching)
+      expect(commits).toBe(0)
+      expect(yield* renderer.chunkKeys).toStrictEqual([])
+      yield* renderer.dispose
+    }),
+  )
+
   it.effect('interrupts detached worker fibers when the mesher has no cancel hook', () =>
     Effect.gen(function* () {
       const renderer = yield* makeWorldRenderer(makeFakeThree(), FAKE_CANVAS, VIEWPORT)
