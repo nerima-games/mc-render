@@ -1,5 +1,15 @@
 # @nerima-games/mc-render
 
+## 0.24.0
+
+### Minor Changes
+
+- Keep rendering responsive while worker meshes are pending and support dynamic render distances.
+
+### Patch Changes
+
+- Reduce allocations while collecting light samples for chunk meshes.
+
 ## 0.23.2
 
 ### Patch Changes
