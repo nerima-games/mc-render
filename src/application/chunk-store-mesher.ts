@@ -206,35 +206,44 @@ type LightSamplePosition = {
 }
 
 type LightSamples = Map<number, Map<number, Map<number, LightSamplePosition>>>
+type LightSampleIndex = { readonly byPosition: LightSamples; readonly positions: Array<LightSamplePosition> }
+
+const lightSamplesAt = (samples: LightSamples, blockX: number, blockY: number): Map<number, LightSamplePosition> => {
+  let atX = samples.get(blockX)
+  if (!atX) {
+    atX = new Map()
+    samples.set(blockX, atX)
+  }
+  let atY = atX.get(blockY)
+  if (!atY) {
+    atY = new Map()
+    atX.set(blockY, atY)
+  }
+  return atY
+}
+
+const addLightSample = (index: LightSampleIndex, chunk: { readonly cx: number; readonly cz: number }, quad: GeometryQuad): void => {
+  const [localX, localY, localZ] = lightSampleForGeometryQuad(quad).point
+  const blockX = Math.floor(chunk.cx * CHUNK_SIZE + localX)
+  const blockY = Math.floor(localY)
+  const blockZ = Math.floor(chunk.cz * CHUNK_SIZE + localZ)
+  const atY = lightSamplesAt(index.byPosition, blockX, blockY)
+  if (!atY.has(blockZ)) {
+    const position = { blockX, blockY, blockZ, light: NO_LIGHT }
+    atY.set(blockZ, position)
+    index.positions.push(position)
+  }
+}
 
 const collectLightSamplePositions = (
   chunk: { readonly cx: number; readonly cz: number },
   quads: ReadonlyArray<GeometryQuad>,
-): { readonly byPosition: LightSamples; readonly positions: ReadonlyArray<LightSamplePosition> } => {
-  const byPosition: LightSamples = new Map()
-  const positions: Array<LightSamplePosition> = []
+): LightSampleIndex => {
+  const index: LightSampleIndex = { byPosition: new Map(), positions: [] }
   for (const quad of quads) {
-    const [localX, localY, localZ] = lightSampleForGeometryQuad(quad).point
-    const blockX = Math.floor(chunk.cx * CHUNK_SIZE + localX)
-    const blockY = Math.floor(localY)
-    const blockZ = Math.floor(chunk.cz * CHUNK_SIZE + localZ)
-    let atX = byPosition.get(blockX)
-    if (!atX) {
-      atX = new Map()
-      byPosition.set(blockX, atX)
-    }
-    let atY = atX.get(blockY)
-    if (!atY) {
-      atY = new Map()
-      atX.set(blockY, atY)
-    }
-    if (!atY.has(blockZ)) {
-      const position = { blockX, blockY, blockZ, light: NO_LIGHT }
-      atY.set(blockZ, position)
-      positions.push(position)
-    }
+    addLightSample(index, chunk, quad)
   }
-  return { byPosition, positions }
+  return index
 }
 
 /** Snapshot the light cells referenced by a chunk mesh into a synchronous colour callback. */
