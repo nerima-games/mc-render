@@ -1,6 +1,6 @@
 {
   "name": "@nerima-games/mc-render",
-  "version": "0.23.1",
+  "version": "0.23.2",
   "type": "module",
   "description": "Rendering and runtime input for the nerima-games Minecraft-clone rebuild: the post-processing chain, material policy, per-frame scratch buffers, and the InputService.",
   "homepage": "https://github.com/nerima-games/mc-render#readme",
@@ -71,10 +71,10 @@
     "verify": "pnpm typecheck && pnpm lint && pnpm test"
   },
   "dependencies": {
-    "@nerima-games/mc-kernel": "0.25.0",
-    "@nerima-games/mc-meshing": "0.8.0",
-    "@nerima-games/mc-sim": "0.11.1",
-    "@nerima-games/mc-worldgen": "0.9.1",
+    "@nerima-games/mc-kernel": "0.26.0",
+    "@nerima-games/mc-meshing": "0.8.1",
+    "@nerima-games/mc-sim": "0.24.0",
+    "@nerima-games/mc-worldgen": "0.17.1",
     "@types/three": "0.186.0",
     "effect": "4.0.5",
     "three": "0.186.1"
