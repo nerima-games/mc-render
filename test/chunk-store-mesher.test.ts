@@ -589,6 +589,24 @@ describe('makeChunkStoreMesher', () => {
     }),
   )
 
+  it.effect('preserves shapes explicitly assigned to air blocks', () =>
+    Effect.gen(function* () {
+      const resident = chunk(0, 0, [])
+      resident.blocks.fill(2)
+      for (let x = 1; x <= 3; x += 1) {
+        for (let y = 1; y <= 3; y += 1) {
+          for (let z = 1; z <= 3; z += 1) {
+            setBlockAt(resident.blocks, LocalAxis(x), BlockAxis(y), LocalAxis(z), BlockId(0))
+          }
+        }
+      }
+      const config = { ...KERNEL_MESH_CONFIG, blockShapeKinds: new Map([[BlockId(0), 'slab' as const]]) }
+      const workerPool = workerPoolWithOutcome({ _tag: 'completed', result: { _tag: 'meshed', layers: emptyLayers } })
+      const mesh = yield* makeChunkStoreMesher(storeOf(resident), config, { workerPool })(resident.coord)
+      expect(mesh?.blockShapes?.some((shape) => shape.blockId === BlockId(0))).toBe(true)
+    }),
+  )
+
   it.effect('supports a meshing config without local shape routing', () =>
     Effect.gen(function* () {
       const resident = chunk(0, 0, [[1, 20, 1, 2]])

@@ -23,6 +23,7 @@ import {
   type ChunkNeighbours as WorldgenChunkNeighbours,
 } from '@nerima-games/mc-worldgen'
 import {
+  AIR,
   CHUNK_SIZE,
   type ChunkView,
   type LodLevel,
@@ -370,7 +371,9 @@ const assembleWorldgenMesh = (
     const quads = [...layers.opaque, ...layers.water, ...layers.transparentSolid].filter(
       (quad) => !blockShapeKinds.has(quad.blockId),
     )
-    const blockShapes = meshBlockShapes(input.chunk, input.neighbours, blockShapeKinds)
+    const noBlockShapes = blockShapeKinds.size === 0 ||
+      (!blockShapeKinds.has(AIR) && input.chunk.blocks.every((block) => block === AIR))
+    const blockShapes = noBlockShapes ? [] : meshBlockShapes(input.chunk, input.neighbours, blockShapeKinds)
     return Object.assign(quads, {
       blockShapes,
       crossPlants: layers.crossPlants,
