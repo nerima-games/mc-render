@@ -1,11 +1,11 @@
 import {
   AIR,
   CHUNK_SIZE,
-  type ChunkNeighbours as MeshingChunkNeighbours,
   type ChunkView,
   type LodLevel,
   type MeshConfig,
   type MeshLayers,
+  type ChunkNeighbours as MeshingChunkNeighbours,
   meshChunk,
 } from '@nerima-games/mc-meshing'
 import {
