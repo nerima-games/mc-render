@@ -198,44 +198,52 @@ export type MeshingChunkStore = {
 /** The worldgen surface needed for renderer attachment, meshing, and light sampling. */
 export type RendererChunkStore = MeshingChunkStore & Pick<ChunkStoreApi, 'getLight'> & DirtySubscriptionStore
 
-const lightKey = (blockX: number, blockY: number, blockZ: number): string => `${blockX},${blockY},${blockZ}`
-
-/** World-space integer coordinates for one light sample, keyed by `lightKey`. */
 type LightSamplePosition = {
   readonly blockX: number
   readonly blockY: number
   readonly blockZ: number
+  light: SkyBlockLight
 }
 
-/** A sample point in chunk-local space, before it is floored into block coordinates. */
-type LocalSampleOffset = {
-  readonly localX: number
-  readonly localY: number
-  readonly localZ: number
+type LightSamples = Map<number, Map<number, Map<number, LightSamplePosition>>>
+type LightSampleIndex = { readonly byPosition: LightSamples; readonly positions: Array<LightSamplePosition> }
+
+const lightSamplesAt = (samples: LightSamples, blockX: number, blockY: number): Map<number, LightSamplePosition> => {
+  let atX = samples.get(blockX)
+  if (!atX) {
+    atX = new Map()
+    samples.set(blockX, atX)
+  }
+  let atY = atX.get(blockY)
+  if (!atY) {
+    atY = new Map()
+    atX.set(blockY, atY)
+  }
+  return atY
 }
 
-const lightSamplePositionFor = (
-  chunk: { readonly cx: number; readonly cz: number },
-  local: LocalSampleOffset,
-): LightSamplePosition => ({
-  blockX: Math.floor(chunk.cx * CHUNK_SIZE + local.localX),
-  blockY: Math.floor(local.localY),
-  blockZ: Math.floor(chunk.cz * CHUNK_SIZE + local.localZ),
-})
+const addLightSample = (index: LightSampleIndex, chunk: { readonly cx: number; readonly cz: number }, quad: GeometryQuad): void => {
+  const [localX, localY, localZ] = lightSampleForGeometryQuad(quad).point
+  const blockX = Math.floor(chunk.cx * CHUNK_SIZE + localX)
+  const blockY = Math.floor(localY)
+  const blockZ = Math.floor(chunk.cz * CHUNK_SIZE + localZ)
+  const atY = lightSamplesAt(index.byPosition, blockX, blockY)
+  if (!atY.has(blockZ)) {
+    const position = { blockX, blockY, blockZ, light: NO_LIGHT }
+    atY.set(blockZ, position)
+    index.positions.push(position)
+  }
+}
 
-/** Every distinct light-sample position a chunk's quads reference, keyed for lookup by `lightKey`. */
 const collectLightSamplePositions = (
   chunk: { readonly cx: number; readonly cz: number },
   quads: ReadonlyArray<GeometryQuad>,
-): ReadonlyMap<string, LightSamplePosition> => {
-  const samples = new Map<string, LightSamplePosition>()
+): LightSampleIndex => {
+  const index: LightSampleIndex = { byPosition: new Map(), positions: [] }
   for (const quad of quads) {
-    const { point } = lightSampleForGeometryQuad(quad)
-    const [localX, localY, localZ] = point
-    const position = lightSamplePositionFor(chunk, { localX, localY, localZ })
-    samples.set(lightKey(position.blockX, position.blockY, position.blockZ), position)
+    addLightSample(index, chunk, quad)
   }
-  return samples
+  return index
 }
 
 /** Snapshot the light cells referenced by a chunk mesh into a synchronous colour callback. */
@@ -245,30 +253,29 @@ export const makeChunkStoreLightColor = (
   quads: ReadonlyArray<GeometryQuad>,
 ): Effect.Effect<QuadColor, LightQueueUnderflowError> =>
   Effect.gen(function* () {
-    const samples = collectLightSamplePositions(chunk, quads)
+    const { byPosition, positions } = collectLightSamplePositions(chunk, quads)
 
-    const readings = new Map<string, SkyBlockLight>()
-    yield* Effect.forEach(samples, ([key, position]) =>
+    yield* Effect.forEach(positions, (position) =>
       Effect.map(
         store.getLight(
           blockPosition(BlockAxis(position.blockX), BlockAxis(position.blockY), BlockAxis(position.blockZ)),
         ),
         (reading) => {
-        if (reading._tag === 'Light') {
-          readings.set(key, {
-            block: LightLevelCandidate(reading.block),
-            sky: LightLevelCandidate(reading.sky),
-          })
-          return
-        }
-        readings.set(key, NO_LIGHT)
+          if (reading._tag === 'Light') {
+            position.light = {
+              block: LightLevelCandidate(reading.block),
+              sky: LightLevelCandidate(reading.sky),
+            }
+          }
         },
       ),
     )
 
     const sampler: LightSampler = (localX, localY, localZ) => {
-      const position = lightSamplePositionFor(chunk, { localX, localY, localZ })
-      return readings.get(lightKey(position.blockX, position.blockY, position.blockZ)) ?? NO_LIGHT
+      const blockX = Math.floor(chunk.cx * CHUNK_SIZE + localX)
+      const blockY = Math.floor(localY)
+      const blockZ = Math.floor(chunk.cz * CHUNK_SIZE + localZ)
+      return byPosition.get(blockX)?.get(blockY)?.get(blockZ)?.light ?? NO_LIGHT
     }
     return packedLightColor(sampler)
   })

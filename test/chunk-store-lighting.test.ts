@@ -21,6 +21,39 @@ const quad = (overrides: Partial<MeshQuad> = {}): MeshQuad => ({
 })
 
 describe('makeChunkStoreLightColor', () => {
+  it.effect('reads each distinct boundary sample once and preserves its colour', () =>
+    Effect.gen(function* () {
+      const samples = [
+        quad({ direction: 'xNeg' }),
+        quad({ direction: 'xNeg' }),
+        quad({ direction: 'xNeg', lz: 1 }),
+        quad({ direction: 'xNeg', y: 1 }),
+        quad({ direction: 'xPos' }),
+      ]
+      const requested: Array<BlockPosition> = []
+      const color = yield* makeChunkStoreLightColor(
+        {
+          getLight: (position) => {
+            requested.push(position)
+            return Effect.succeed<LightReading>({ _tag: 'Light', sky: 15, block: requested.length })
+          },
+        },
+        { cx: -1, cz: -1 },
+        samples,
+      )
+
+      expect(requested).toStrictEqual([
+        blockPosition(-17, 0, -16),
+        blockPosition(-17, 0, -15),
+        blockPosition(-17, 1, -16),
+        blockPosition(-15, 0, -16),
+      ])
+      expect(samples.map((sample) => color(sample).slice(1))).toStrictEqual([
+        [255, 17], [255, 17], [255, 34], [255, 51], [255, 68],
+      ])
+    }),
+  )
+
   it('preserves light queue failures in the typed error channel for arbitrary indices', () => {
     FastCheck.assert(
       FastCheck.property(FastCheck.integer(), (index) => {
