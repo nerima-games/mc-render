@@ -1,5 +1,11 @@
 # @nerima-games/mc-render
 
+## 0.23.2
+
+### Patch Changes
+
+- Align kernel, meshing, simulation, and worldgen pins for the W5 portal piston release chain.
+
 ## 0.23.1
 
 ### Patch Changes
