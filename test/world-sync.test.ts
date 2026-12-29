@@ -690,7 +690,10 @@ describe('attachWorldRenderer', () => {
       const mesher: ChunkMesher = Object.assign(() => Effect.succeed([quad()]), {
         concurrency: workerCount(1),
         workerPipeline: {
-          partial: (chunk: ChunkRef) => chunk.cx === 0 ? Effect.fail(partialError) : Effect.succeed({ _tag: 'full' as const }),
+          partial: (chunk: ChunkRef) => {
+            if (chunk.cx === 0) { return Effect.fail(partialError) }
+            return Effect.succeed({ _tag: 'full' as const })
+          },
           full: (chunk: ChunkRef) => {
             if (chunk.cx === 1) { return Effect.fail(fullError) }
             if (chunk.cx === 2) { return Effect.succeed({ _tag: 'absent' as const }) }
