@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, takeokunn-ls-7-coverage-diagnostic]
   pull_request:
   # The status site marks a result older than 48 hours as stale, so a main that
   # does not move still needs a fresh run. Publishing happens only on the head
@@ -112,7 +112,18 @@ jobs:
           fi
 
       - name: Coverage
+        id: coverage
         run: nix develop --command pnpm test:coverage --reporter=json --outputFile=vitest-report.json
+
+      - name: Upload coverage diagnostics
+        if: ${{ failure() && steps.coverage.outcome == 'failure' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-diagnostics
+          path: |
+            vitest-report.json
+            coverage/
+          retention-days: 7
 
       - name: Count unit test suites
         id: suite-count
