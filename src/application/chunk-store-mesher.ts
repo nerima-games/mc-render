@@ -25,11 +25,11 @@ import {
 import {
   AIR,
   CHUNK_SIZE,
+  type ChunkNeighbours as MeshingChunkNeighbours,
   type ChunkView,
   type LodLevel,
   type MeshConfig,
   type MeshLayers,
-  type ChunkNeighbours as MeshingChunkNeighbours,
   meshChunk,
 } from '@nerima-games/mc-meshing'
 import {
@@ -173,6 +173,7 @@ export type RenderMeshConfig = MeshConfig & {
 }
 
 const EMPTY_BLOCK_SHAPE_KINDS: ReadonlyMap<BlockId, BlockShapeKind> = new Map()
+const NO_BLOCK_SHAPE_KINDS = 0
 
 /**
  * Material and shape routing derived from the kernel registry.
@@ -371,9 +372,12 @@ const assembleWorldgenMesh = (
     const quads = [...layers.opaque, ...layers.water, ...layers.transparentSolid].filter(
       (quad) => !blockShapeKinds.has(quad.blockId),
     )
-    const noBlockShapes = blockShapeKinds.size === 0 ||
+    const noBlockShapes = blockShapeKinds.size === NO_BLOCK_SHAPE_KINDS ||
       (!blockShapeKinds.has(AIR) && input.chunk.blocks.every((block) => block === AIR))
-    const blockShapes = noBlockShapes ? [] : meshBlockShapes(input.chunk, input.neighbours, blockShapeKinds)
+    let blockShapes: ReturnType<typeof meshBlockShapes> = []
+    if (!noBlockShapes) {
+      blockShapes = meshBlockShapes(input.chunk, input.neighbours, blockShapeKinds)
+    }
     return Object.assign(quads, {
       blockShapes,
       crossPlants: layers.crossPlants,
